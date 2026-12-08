@@ -1,0 +1,7 @@
+{
+  "rewrites": [
+    { "source": "/budget", "destination": "/" },
+    { "source": "/fund", "destination": "/" },
+    { "source": "/fund/:path*", "destination": "/" }
+  ]
+}
