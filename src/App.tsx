@@ -1,15 +1,31 @@
-import { FloatingSaveProvider, useSavePromptVisible } from "./components/FloatingSave";
-import { useEffect, useState } from "react";
-import { Authenticated, Unauthenticated, useQuery } from "convex/react";
+import { FloatingSaveProvider, useManualFormPending, useSavePromptVisible } from "./components/FloatingSave";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { useConvexAuth, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
+import type { Workspace } from "../convex/workspaceValidators";
 import { SignInForm } from "./SignInForm";
 import { SignOutButton } from "./SignOutButton";
-import { Toaster, type ToasterProps } from "sonner";
+import { toast, Toaster, type ToasterProps } from "sonner";
 import { BudgetPlanner, type TabId } from "./components/BudgetPlanner";
 import { FeedbackDialog } from "./components/FeedbackDialog";
-import { Icon } from "./components/ui";
+import { ConfirmDialog, EmptyState, Icon, PageHeader } from "./components/ui";
+import { WorkspaceChooser, WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
+import { FundInvitation } from "./components/FundInvitation";
+import { FundAdministration } from "./components/FundAdministration";
+import { ConstitutionNotice, MemberConstitution, MemberConstitutionReview, MemberReactivation } from "./components/FundConstitution";
+import { ConstitutionEditor } from "./components/ConstitutionEditor";
+import { FundDocuments } from "./components/FundDocuments";
+import { FundClaims } from "./components/FundClaims";
+import { FundContributions } from "./components/FundContributions";
+import { FundLedger } from "./components/FundLedger";
+import { FundAudit, FundLoans, FundOverview, FundReports } from "./components/FundOverview";
+import { WorkspaceLayout, type WorkspaceTab } from "./components/WorkspaceLayout";
 
 import { NavigationGuardProvider, useNavigationGuard } from "./hooks/NavigationGuard";
+import { useWorkspaceLocation } from "./hooks/useWorkspaceLocation";
+import { useFundInviteToken } from "./hooks/useFundInviteToken";
+import { budgetName, budgetWorkspace, getOpeningWorkspace, workspacePath, type Fund } from "./lib/workspaces";
 
 type ToastPosition = NonNullable<ToasterProps["position"]>;
 
@@ -60,66 +76,318 @@ export default function App() {
 }
 
 function AppShell() {
-  const { navigate } = useNavigationGuard();
+  const { navigate, busy } = useNavigationGuard();
+  const manualFormPending = useManualFormPending();
+  const [confirmDiscard, setConfirmDiscard] = useState<((discard: boolean) => void) | null>(null);
+  const navigateWorkspace = useCallback((action: () => void) => navigate(async () => {
+    if (!manualFormPending || await new Promise<boolean>((resolve) => setConfirmDiscard(() => resolve))) action();
+  }), [manualFormPending, navigate]);
+  const { pathname, openPath } = useWorkspaceLocation(navigateWorkspace);
+  const { isAuthenticated, isLoading: authLoading } = useConvexAuth();
+  const workspaceTrigger = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const focusDestination = useRef(false);
+  const personalHomeAccount = useRef<Id<"users"> | null>(null);
+  const routeAccount = useRef<Id<"users"> | null>(null);
+  const lastFundPath = useRef<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
+  const loggedInUser = useQuery(api.auth.loggedInUser, isAuthenticated ? {} : "skip");
+  const accountId = loggedInUser?._id;
+  const regular = isAuthenticated && loggedInUser != null && !loggedInUser.isAnonymous;
+  const { results: funds, status: listStatus, loadMore } = usePaginatedQuery(
+    api.workspaces.listFunds, regular ? {} : "skip", { initialNumItems: 16 },
+  );
+  const settings = useQuery(api.workspaces.getOpeningSettings, regular ? {} : "skip");
+  const saveOpeningWorkspace = useMutation(api.workspaces.setOpeningWorkspace).withOptimisticUpdate(
+    (store, args) => {
+      const previous = store.getQuery(api.workspaces.getOpeningSettings, {});
+      if (previous) store.setQuery(api.workspaces.getOpeningSettings, {}, { ...previous, openingWorkspace: args.workspace });
+    },
+  );
+  const recordOpenedWorkspace = useMutation(api.workspaces.recordOpenedWorkspace);
+  const [, segment, requestedFundId, ...fundSubpage] = pathname.split("/");
+  const isFundPath = segment === "fund";
+  const isInvitePath = isFundPath && requestedFundId === "invite" && !fundSubpage.some(Boolean);
+  const invitation = useFundInviteToken(isInvitePath);
+  const [subpage, resourcePart, ...rest] = fundSubpage;
+  const fundResource = (subpage === "constitution" || subpage === "claims" || subpage === "reports") && resourcePart && !rest.some(Boolean) ? resourcePart : undefined;
+  const fundPage = fundSubpage.slice(1).some(Boolean) && !fundResource ? "unavailable" : subpage ?? "";
+  const membershipsReady = listStatus === "Exhausted";
+  const hasFunds = funds.length > 0;
+  const fundId = requestedFundId || funds[0]?.fundId;
+  const listedFund = isFundPath && !isInvitePath && membershipsReady && funds.find((fund) => fund.fundId === fundId);
+  const fundHome = useQuery(api.workspaces.getFundHome, regular && listedFund ? { fundId: listedFund.fundId } : "skip");
+  const ordinaryHome = pathname === "/";
+  const routeFromAnotherAccount = !ordinaryHome && !isInvitePath && routeAccount.current !== null &&
+    accountId !== undefined && accountId !== routeAccount.current;
+  const opening = ordinaryHome && regular && membershipsReady && settings && personalHomeAccount.current !== accountId
+    ? getOpeningWorkspace(funds, settings)
+    : undefined;
+  const resolving = authLoading || (!isAuthenticated && busy) || (isAuthenticated && loggedInUser === undefined) ||
+    (regular && !isInvitePath && (!membershipsReady || !settings || (!!listedFund && fundHome === undefined))) ||
+    routeFromAnotherAccount || opening?.kind === "fund";
+  const choosing = !resolving && opening === null;
+  const showingBudget = isAuthenticated && !resolving && !choosing && !isFundPath;
+  const currentFundId = isAuthenticated && !resolving ? fundHome?.fundId : undefined;
+
+  useEffect(() => {
+    document.title = currentFundId && fundHome ? `${fundHome.name} | Budget Allocations` : "Budget Allocations";
+  }, [currentFundId, fundHome]);
+
+  useEffect(() => {
+    if (listStatus === "CanLoadMore") loadMore(16);
+  }, [listStatus, loadMore]);
+
+  useEffect(() => {
+    if (!accountId) return;
+    // A sign-in in another tab can replace the account without replacing this tab's URL.
+    if (routeFromAnotherAccount) {
+      lastFundPath.current = null;
+      setActiveTab("overview");
+      openPath("/", true);
+    }
+    routeAccount.current = accountId;
+  }, [accountId, openPath, routeFromAnotherAccount]);
+
+  useEffect(() => {
+    if (!isAuthenticated) personalHomeAccount.current = null;
+    if (!opening) return;
+    if (opening.kind === "fund" || hasFunds) openPath(workspacePath(opening), true);
+    else personalHomeAccount.current = accountId ?? null;
+  }, [accountId, hasFunds, isAuthenticated, opening, openPath]);
+
+  useEffect(() => {
+    if (!resolving && focusDestination.current) {
+      focusDestination.current = false;
+      (workspaceTrigger.current ?? main.current)?.focus({ preventScroll: true });
+    }
+  }, [pathname, resolving]);
+
+  useEffect(() => {
+    if (!regular || !accountId) return;
+    const workspace = currentFundId
+      ? { kind: "fund" as const, fundId: currentFundId }
+      : showingBudget && hasFunds ? budgetWorkspace : null;
+    if (workspace) {
+      void recordOpenedWorkspace({ workspace }).catch(() => toast.error("Couldn’t remember the last workspace."));
+    }
+  }, [accountId, currentFundId, hasFunds, recordOpenedWorkspace, regular, showingBudget]);
+
+  useEffect(() => {
+    if (resolving) return;
+    if (isAuthenticated && currentFundId) {
+      lastFundPath.current = pathname;
+    } else {
+      if (isAuthenticated && lastFundPath.current === pathname) {
+        toast.info("Your fund access has changed. Budget Allocations is still available.");
+        openPath(workspacePath(budgetWorkspace), true);
+      }
+      lastFundPath.current = null;
+    }
+  }, [currentFundId, isAuthenticated, openPath, pathname, resolving]);
+
+  const chooseWorkspace = (workspace: Workspace) => {
+    void navigateWorkspace(() => {
+      if (workspace.kind === "budget") setActiveTab("overview");
+      const path = workspacePath(workspace);
+      if (isInvitePath) invitation.forget();
+      if (path !== pathname) focusDestination.current = true;
+      openPath(path, choosing || isInvitePath);
+      if (path !== pathname) window.scrollTo({ top: 0, behavior: "instant" });
+    });
+  };
+
+  const onSignOut = () => {
+    setIsFeedbackOpen(false);
+    setActiveTab("overview");
+    if (!isInvitePath) openPath("/", true);
+  };
+
+  const finishDiscard = (discard: boolean) => {
+    confirmDiscard?.(discard);
+    setConfirmDiscard(null);
+  };
 
   return (
     <div className="app-shell">
       <header className="topbar">
-        <button
-          type="button"
-          className="brand-lockup"
-          onClick={() => void navigate(() => setActiveTab("overview"))}
-          aria-label="Go to overview"
-        >
-          <img
-            src="/budget-allocations-logo.png"
-            alt=""
-            className="brand-logo"
+        {(showingBudget || currentFundId) && settings && funds.length > 0 ? (
+          <WorkspaceSwitcher
+            fund={fundHome ?? null}
+            funds={funds}
+            openingWorkspace={settings.openingWorkspace}
+            onChoose={chooseWorkspace}
+            onSetOpening={(workspace) => {
+              void saveOpeningWorkspace({ workspace }).catch(() => toast.error("Couldn’t save your opening workspace. Try again."));
+            }}
+            disabled={busy}
+            trigger={workspaceTrigger}
           />
-          <div><p>Budget</p><strong>Allocations</strong></div>
-        </button>
-        <Authenticated>
+        ) : (
+          <button type="button" className="brand-lockup" onClick={() => {
+            if (isFundPath && isAuthenticated && !resolving) chooseWorkspace(budgetWorkspace);
+            else void navigate(() => setActiveTab("overview"));
+          }} aria-label="Go to overview">
+            <img src="/budget-allocations-logo.png" alt="" className="brand-logo" />
+            <div><p>Budget</p><strong>Allocations</strong></div>
+          </button>
+        )}
+        {isAuthenticated && (
           <div className="topbar-actions">
-            <button type="button" className="feedback-button" onClick={() => setIsFeedbackOpen(true)} aria-label="Give feedback" title="Give feedback"><Icon name="feedback" /><span>Feedback</span></button>
-            <SignOutButton />
+            {(showingBudget || currentFundId) && (
+              <button type="button" className="feedback-button" onClick={() => setIsFeedbackOpen(true)} aria-label="Give feedback" title="Give feedback"><Icon name="feedback" /><span>Feedback</span></button>
+            )}
+            <SignOutButton onSignOut={onSignOut} />
           </div>
-          <FeedbackDialog open={isFeedbackOpen} page={activeTab} onClose={() => setIsFeedbackOpen(false)} />
-        </Authenticated>
+        )}
+        {isAuthenticated && <FeedbackDialog open={isFeedbackOpen} page={currentFundId ? "fund" : activeTab} onClose={() => setIsFeedbackOpen(false)} />}
       </header>
-      <main className="app-main">
-        <Content activeTab={activeTab} onTabChange={(tab) => { if (tab !== activeTab) void navigate(() => setActiveTab(tab)); }} />
+      <main className="app-main" tabIndex={-1} ref={main}>
+        {(showingBudget || currentFundId) && funds.map((fund) => (
+          fundPage === "review" && currentFundId === fund.fundId ? null :
+            <ConstitutionNotice key={fund.fundId} fundId={fund.fundId} fundName={fund.name}
+              onReview={() => void navigateWorkspace(() => {
+                focusDestination.current = true;
+                openPath(`${workspacePath({ kind: "fund", fundId: fund.fundId })}/review`);
+              })} />
+        ))}
+        {resolving ? (
+          <div className="loading-state" role="status">
+            <span className="loading-mark"><Icon name="overview" /></span>
+            <p>Opening your workspace…</p>
+          </div>
+        ) : !isAuthenticated && !(isInvitePath && invitation.token === null) ? (
+          <SignInPage fundLink={isFundPath} invitation={isInvitePath} />
+        ) : isInvitePath ? (
+          <FundInvitation key={invitation.token ?? ""} token={invitation.token} regular={regular}
+            onBudget={() => chooseWorkspace(budgetWorkspace)}
+            onFund={(fundId) => chooseWorkspace({ kind: "fund", fundId })} />
+        ) : isFundPath && fundPage === "reactivate" && requestedFundId ? (
+          <MemberReactivation requestedFundId={requestedFundId} onFund={(fundId) => chooseWorkspace({ kind: "fund", fundId })}
+            onBack={() => chooseWorkspace(budgetWorkspace)} />
+        ) : choosing ? (
+          <WorkspaceChooser funds={funds} onChoose={chooseWorkspace} disabled={busy} />
+        ) : showingBudget ? (
+          <div className={`app-container${activeTab === "whatif" ? " planning-container" : ""}`}>
+            <BudgetPlanner activeTab={activeTab} onTabChange={(tab) => {
+              if (tab !== activeTab) void navigate(() => setActiveTab(tab));
+            }} isGuest={loggedInUser?.isAnonymous === true} />
+          </div>
+        ) : fundHome ? (
+          <FundHome key={fundHome.fundId} fund={fundHome}
+            page={fundPage} resourceId={fundResource}
+            onHome={() => chooseWorkspace({ kind: "fund", fundId: fundHome.fundId })}
+            onOpenPage={(...args) => void navigateWorkspace(() => {
+              const [page, resourceId] = args;
+              const path = `${workspacePath({ kind: "fund", fundId: fundHome.fundId })}/${page}`;
+              const next = resourceId ? `${path}/${resourceId}` : path;
+              if (next === pathname) return;
+              focusDestination.current = true;
+              openPath(next);
+              window.scrollTo({ top: 0, behavior: "instant" });
+            })} />
+        ) : (
+          <WorkspaceAccessMessage onContinue={() => chooseWorkspace(budgetWorkspace)} />
+        )}
       </main>
+      <ConfirmDialog
+        open={confirmDiscard !== null}
+        title="Discard unsaved changes?"
+        description="Switching workspaces will discard your unsaved edits."
+        confirmLabel="Discard and switch"
+        onConfirm={async () => { finishDiscard(true); }}
+        onCancel={() => finishDiscard(false)}
+      />
       <ResponsiveToaster />
     </div>
   );
 }
 
-function Content({
-  activeTab,
-  onTabChange,
-}: {
-  activeTab: TabId;
-  onTabChange: (tab: TabId) => void;
-}) {
-  const loggedInUser = useQuery(api.auth.loggedInUser);
+type FundTab = "home" | "contributions" | "claims" | "documents";
+const fundTabs: WorkspaceTab<FundTab>[] = [
+  { id: "home", label: "Home", icon: "overview" },
+  { id: "contributions", label: "Contributions", icon: "income" },
+  { id: "claims", label: "Claims", icon: "allocations" },
+  { id: "documents", label: "Documents", icon: "document" },
+];
 
-  if (loggedInUser === undefined) {
-    return (
-      <div className="loading-state" role="status" aria-label="Loading your budget">
-        <span className="loading-mark"><Icon name="wallet" /></span>
-        <p>Opening your budget…</p>
-      </div>
-    );
-  }
+function FundHome(props: ComponentProps<typeof FundPage>) {
+  const { page, resourceId, onHome, onOpenPage } = props;
+  const activeTab: FundTab = page === "claims" ? "claims"
+    : page === "contributions" || page === "ledger" ? "contributions"
+    : ["documents", "constitution", "review", "publish"].includes(page) ? "documents" : "home";
+  return <div className="app-container">
+    <WorkspaceLayout tabs={fundTabs} activeTab={activeTab} label="Fund sections" contentKey={`${page}/${resourceId ?? ""}`}
+      onTabChange={(tab) => { if (tab === "home") onHome(); else onOpenPage(tab); }}>
+      <FundPage {...props} />
+    </WorkspaceLayout>
+  </div>;
+}
+
+function FundPage({ fund, page, resourceId, onHome, onOpenPage }: {
+  fund: Fund;
+  page: string;
+  resourceId?: string;
+  onHome: () => void;
+  onOpenPage: (...args: [page: "manage" | "constitution" | "documents" | "publish" | "claims" | "review" | "contributions" | "reports" | "ledger" | "audit" | "loans"] |
+    [page: "constitution", versionId: Id<"constitutionVersions">] | [page: "claims", claimId: Id<"fundClaims">] | [page: "reports", month: string]) => void;
+}) {
+  const canManage = useQuery(api.fundMembership.canManage, { fundId: fund.fundId });
+  if (page === "constitution") return <MemberConstitution fundId={fund.fundId} versionId={resourceId}
+    onHome={() => onOpenPage("documents")} />;
+  if (page === "documents") return <FundDocuments fundId={fund.fundId} onConstitution={() => onOpenPage("constitution")}
+    onVersion={(id) => onOpenPage("constitution", id)} />;
+  if (page === "review") return <MemberConstitutionReview fundId={fund.fundId} onBack={onHome}
+    onAccepted={() => { toast.success("Agreement recorded."); onOpenPage("documents"); }} />;
+  if (page === "claims") return <FundClaims fundId={fund.fundId} claimId={resourceId}
+    onList={() => onOpenPage("claims")} onOpen={(id) => onOpenPage("claims", id)} onReviewRules={() => onOpenPage("review")} />;
+  if (page === "contributions") return <FundContributions fundId={fund.fundId} />;
+  if (page === "ledger") return <FundLedger fundId={fund.fundId} onHome={onHome} />;
+  if (page === "reports") return <FundReports fundId={fund.fundId} month={resourceId} onHome={onHome} onOpen={(month) => onOpenPage("reports", month)} />;
+  if (page === "audit") return <FundAudit fundId={fund.fundId} onHome={onHome} />;
+  if (page === "loans") return <FundLoans fundId={fund.fundId} onHome={onHome} />;
+  if (page === "publish" && canManage) return <ConstitutionEditor fundId={fund.fundId} onBack={() => onOpenPage("manage")} />;
+  if (page === "manage" && canManage) return (
+    <section className="page-stack" aria-labelledby="manage-fund-heading">
+      <PageHeader id="manage-fund-heading" title="Manage fund" action={<div className="fund-admin-actions">
+        <button type="button" className="btn-secondary" onClick={() => onOpenPage("publish")}>Manage constitution</button>
+        <button type="button" className="btn-secondary" onClick={() => onOpenPage("audit")}>Audit history</button>
+      </div>} />
+      <FundAdministration fundId={fund.fundId} />
+    </section>
+  );
+  if (!page) return <FundOverview fundId={fund.fundId} name={fund.name} onClaim={(id) => onOpenPage("claims", id)} onPage={onOpenPage}
+    onManage={canManage ? () => onOpenPage("manage") : undefined} />;
+  return (
+    <section className="page-stack" aria-labelledby="fund-home-title">
+      <PageHeader id="fund-home-title" title={fund.name} />
+      {(page === "manage" || page === "publish") && canManage === undefined ? <p role="status">Checking access…</p> : (
+        <div className="page-stack">
+          <EmptyState title="Page unavailable" description="Open another section of the fund to continue." />
+          <button type="button" className="btn-secondary" onClick={onHome}>Go to fund home</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function WorkspaceAccessMessage({ onContinue }: { onContinue: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
 
   return (
-    <div className={`app-container${activeTab === "whatif" ? " planning-container" : ""}`}>
-      <Authenticated>
-        <BudgetPlanner activeTab={activeTab} onTabChange={onTabChange} isGuest={loggedInUser?.isAnonymous === true} />
-      </Authenticated>
-      <Unauthenticated>
+    <section className="workspace-entry" aria-labelledby="workspace-access-title">
+      <h1 ref={heading} id="workspace-access-title" tabIndex={-1}>Workspace unavailable</h1>
+      <p>This link is unavailable for your account.</p>
+      <button type="button" className="btn-primary" onClick={onContinue}>Open {budgetName}</button>
+    </section>
+  );
+}
+
+function SignInPage({ fundLink, invitation }: { fundLink: boolean; invitation: boolean }) {
+  return (
+    <div className="app-container">
         <div className="auth-layout">
           <div className="auth-intro">
             <p className="eyebrow">A calmer way to manage money</p>
@@ -133,10 +401,10 @@ function Content({
           </div>
           <div className="auth-card">
             <div className="auth-card-heading"><span><Icon name="spark" /></span><div><p>Welcome</p><h2>Make a plan that sticks.</h2></div></div>
-            <SignInForm />
+            {fundLink && <p className="workspace-sign-in-note">{invitation ? "Sign in with the email address on your invitation." : "Sign in to continue to this workspace."}</p>}
+            <SignInForm allowGuest={!invitation} />
           </div>
         </div>
-      </Unauthenticated>
     </div>
   );
 }

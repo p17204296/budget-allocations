@@ -9,6 +9,7 @@
     "tests/eventsWorkspace.test.tsx",
     "tests/eventAutosave.test.ts",
     "tests/fundWorkspaces.test.ts",
+    "tests/workspaceEntry.test.tsx",
     "tests/fundInvitations.test.ts",
     "tests/fundConstitution.test.ts",
     "tests/fundAgreements.test.ts",

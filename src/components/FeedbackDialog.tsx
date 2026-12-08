@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { toast } from "sonner";
 import { api } from "../../convex/_generated/api";
-import type { TabId } from "./BudgetPlanner";
+import type { FunctionArgs } from "convex/server";
 import { Icon } from "./ui";
 
 type FeedbackType = "idea" | "problem" | "other";
@@ -13,7 +13,7 @@ const feedbackTypes: { value: FeedbackType; label: string; description: string }
   { value: "other", label: "Other", description: "Anything else to share" },
 ];
 
-export function FeedbackDialog({ open, page, onClose }: { open: boolean; page: TabId; onClose: () => void }) {
+export function FeedbackDialog({ open, page, onClose }: { open: boolean; page: FunctionArgs<typeof api.feedback.submit>["page"]; onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const submitFeedback = useMutation(api.feedback.submit);
   const [type, setType] = useState<FeedbackType>("idea");

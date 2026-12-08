@@ -18,12 +18,14 @@ type Prompt = {
   actionLabel: string;
   disabled: boolean;
   onSave: () => void;
+  manual?: boolean;
 };
 type Entry = Prompt & { id: string };
 const Context = createContext<{
   update: (id: string, prompt: Prompt | null) => void;
   activate: (id: string) => void;
   visible: boolean;
+  manualFormPending: boolean;
 } | null>(null);
 const statusText: Record<PromptStatus, string> = {
   dirty: "Unsaved changes",
@@ -45,7 +47,8 @@ export function FloatingSaveProvider({ children }: { children: ReactNode }) {
         existing.status === prompt.status &&
         existing.actionLabel === prompt.actionLabel &&
         existing.disabled === prompt.disabled &&
-        existing.onSave === prompt.onSave
+        existing.onSave === prompt.onSave &&
+        existing.manual === prompt.manual
       )
         return current;
       const next = { id, ...prompt };
@@ -62,10 +65,11 @@ export function FloatingSaveProvider({ children }: { children: ReactNode }) {
     });
   }, []);
   const active = entries[entries.length - 1];
+  const manualFormPending = entries.some((entry) => entry.manual);
   const [height, setHeight] = useState(88);
   const value = useMemo(
-    () => ({ update, activate, visible: Boolean(active) }),
-    [update, activate, active],
+    () => ({ update, activate, visible: Boolean(active), manualFormPending }),
+    [update, activate, active, manualFormPending],
   );
   return (
     <Context.Provider value={value}>
@@ -95,6 +99,7 @@ export function useFloatingSave({
   actionLabel = "Save changes",
   disabled = false,
   onSave,
+  manual,
 }: Prompt & { visible: boolean }) {
   const context = useContext(Context);
   const update = context?.update;
@@ -108,14 +113,18 @@ export function useFloatingSave({
   useEffect(() => {
     update?.(
       id,
-      visible ? { title, status, actionLabel, disabled, onSave: save } : null,
+      visible ? { title, status, actionLabel, disabled, onSave: save, manual } : null,
     );
-  }, [update, id, visible, title, status, actionLabel, disabled, save]);
+  }, [update, id, visible, title, status, actionLabel, disabled, save, manual]);
   useEffect(() => () => update?.(id, null), [update, id]);
   return useCallback(() => activate?.(id), [activate, id]);
 }
 export function useSavePromptVisible() {
   return useContext(Context)?.visible ?? false;
+}
+
+export function useManualFormPending() {
+  return useContext(Context)?.manualFormPending ?? false;
 }
 function FloatingSavePrompt({
   prompt,

@@ -1,0 +1,182 @@
+import { useEffect, useState } from "react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { formatConstitutionDate } from "../../convex/constitutionValidators";
+import { claimStatusLabels } from "./FundDecisions";
+import { SummaryCard } from "./SummaryDashboard";
+import { Card, EmptyState, PageHeader, SectionCard } from "./ui";
+import { amount, field, FundField, FundForm, pounds } from "./FundForm";
+
+type FundRef = { fundId: Id<"funds"> };
+type Report = NonNullable<FunctionReturnType<typeof api.fundReports.read>>;
+
+export function FundOverview({ fundId, name, onClaim, onPage, onManage }: FundRef & {
+  onManage?: () => void;
+  name: string; onClaim: (id: Id<"fundClaims">) => void;
+  onPage: (page: "review" | "contributions" | "reports" | "ledger" | "audit" | "loans") => void;
+}) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const home = useQuery(api.fundDashboard.home, { fundId, refreshKey });
+  const loanRules = useQuery(api.fundConstitution.rulesForDecisions, { fundId });
+  const ownedLoans = usePaginatedQuery(api.fundLoans.list, { fundId }, { initialNumItems: 1 });
+  useEffect(() => {
+    const timer = window.setInterval(() => setRefreshKey((key) => key + 1), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return <section className="page-stack" aria-labelledby="fund-home-title">
+    <PageHeader id="fund-home-title" title={name} action={onManage &&
+      <button type="button" className="btn-secondary" onClick={onManage}>Manage fund</button>} />
+    {home === undefined ? <div className="planner-skeleton" role="status" aria-label="Opening fund balances"><div /><div /></div> : home && (
+      <div className="overview-layout">
+        <SummaryCard icon="wallet" title="Fund balances" label="Recorded cash"
+          value={home.cashPence === null ? "—" : pounds(home.cashPence)}
+          negative={home.cashPence !== null && home.cashPence < 0}
+          status={home.bankCheckNeeded ? { needsAttention: true, text: "Bank check needed" } : undefined}>
+          <dl>
+            <div className="summary-row"><dt>Expected in the pot</dt><dd><strong>{home.forecastPence === null ? "Awaiting opening balance" : pounds(home.forecastPence)}</strong></dd></div>
+            <div className="summary-row"><dt>Set aside for approved claims</dt><dd><strong>{pounds(home.reservedPence)}</strong></dd></div>
+            <div className="summary-row"><dt>Last matched bank check</dt><dd><strong>{home.lastMatchedDay ?? "No matched check yet"}</strong></dd></div>
+          </dl>
+          {home.cashPence !== null && <div className="allocation-meter">
+            <div className="meter-track" role="progressbar" aria-label="Progress toward savings goal"
+              aria-valuenow={Math.min(home.goalPence, Math.max(0, home.cashPence))} aria-valuemax={home.goalPence}>
+              <span className="meter-saving" style={{ width: `${Math.min(100, Math.max(0, home.cashPence) / home.goalPence * 100)}%` }} />
+            </div>
+            <div className="meter-label"><span>{pounds(home.cashPence)} saved</span><span>{pounds(home.goalPence)} goal</span></div>
+          </div>}
+        </SummaryCard>
+        <div className="budget-groups">
+          <SectionCard title="Needs your attention" accent="amber" bodyClassName="fund-card-body">
+            {home.outstanding && <p>{pounds(home.outstanding.pence)} outstanding for {home.outstanding.month}.</p>}
+            {home.next && <p>Next contribution {pounds(home.next.pence)} on {formatConstitutionDate(home.next.at)}.</p>}
+            {home.outstanding && <button type="button" className="btn-secondary" onClick={() => onPage("contributions")}>Open contributions</button>}
+            {home.vote && <button type="button" className="btn-secondary" onClick={() => { if (home.vote) onClaim(home.vote); }}>Review a vote</button>}
+            {home.needsAgreement && <button type="button" className="btn-secondary" onClick={() => onPage("review")}>Review constitution</button>}
+            {!home.outstanding && !home.next && !home.vote && !home.needsAgreement && <p>You’re up to date.</p>}
+          </SectionCard>
+          <SectionCard title="Recent activity" accent="mint" bodyClassName="fund-card-body">
+            <p>This month · {pounds(home.monthDuePence)} scheduled · {pounds(home.monthReceivedPence)} received</p>
+            {home.latest.length > 0 && <ul className="manager-list">{home.latest.map((item) => <li className="money-row" key={item.id}>
+              <div className="money-row-main">
+                <span className="item-mark savings" />
+                <div className="min-w-0"><h3>{item.summary}</h3><p>{claimStatusLabels[item.status]}
+                  {item.paidPence !== undefined ? ` · ${pounds(item.paidPence)} on ${item.day}` : ""}</p></div>
+              </div>
+              <button type="button" className="btn-secondary" onClick={() => onClaim(item.id)}>Open claim</button>
+            </li>)}</ul>}
+            <div className="fund-admin-actions">
+              <button type="button" className="btn-secondary" onClick={() => onPage("reports")}>Monthly reports</button>
+              {(loanRules?.allowLoans || ownedLoans.results.length > 0) && <button type="button" className="btn-secondary" onClick={() => onPage("loans")}>Loans</button>}
+              {home.canManageLedger && <>
+                <button type="button" className="btn-secondary" onClick={() => onPage("ledger")}>Fund ledger</button>
+                <button type="button" className="btn-secondary" onClick={() => onPage("audit")}>Audit history</button>
+              </>}
+            </div>
+          </SectionCard>
+        </div>
+      </div>
+    )}
+  </section>;
+}
+
+export function FundReports({ fundId, month, onHome, onOpen }: FundRef & { month?: string; onHome: () => void; onOpen: (month: string) => void }) {
+  const archive = usePaginatedQuery(api.fundReports.list, month ? "skip" : { fundId }, { initialNumItems: 12 });
+  const report = useQuery(api.fundReports.read, month ? { fundId, month } : "skip");
+  const viewer = useQuery(api.fundDashboard.home, { fundId });
+  return <section className="page-stack fund-contributions" aria-labelledby="reports-heading">
+    <PageHeader id="reports-heading" title="Monthly reports" action={<button type="button" className="btn-secondary" onClick={onHome}>Back to fund home</button>} />
+    {month ? report === undefined ? <p role="status">Opening report…</p> : report ?
+      <><MonthlyReport report={report} />{viewer?.canManageLedger && <ReportDeliveries fundId={fundId} reportId={report.id} />}</>
+      : <p>Report unavailable.</p>
+      : <>
+        {archive.status === "LoadingFirstPage" ? <p role="status">Loading reports…</p> : !archive.results.length &&
+          <EmptyState title="No reports yet" description="Monthly reports appear here after the fund closes the month." />}
+        <ul className="fund-admin-list">{archive.results.map((item) => <li key={item.id}>
+          <button type="button" className="btn-secondary" onClick={() => onOpen(item.month)}>{item.month} report</button>
+        </li>)}</ul>
+        {archive.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => archive.loadMore(12)}>Earlier reports</button>}
+      </>}
+  </section>;
+}
+
+function MonthlyReport({ report }: { report: Report }) {
+  return <SectionCard title={report.month} bodyClassName="fund-card-body">
+    <dl className="fund-facts">
+      <div><dt>Scheduled contributions</dt><dd>{pounds(report.duePence)}</dd></div>
+      <div><dt>Contributions received</dt><dd>{pounds(report.receivedPence)}</dd></div>
+      <div><dt>Payouts</dt><dd>{pounds(report.payoutPence)}</dd></div>
+      <div><dt>Closing recorded cash</dt><dd>{pounds(report.closingPence)}</dd></div>
+      <div><dt>Set aside at close</dt><dd>{pounds(report.reservedPence)}</dd></div>
+      <div><dt>Last bank check date</dt><dd>{report.bankCheckDay ?? "No check recorded"}</dd></div>
+    </dl>
+  </SectionCard>;
+}
+
+function ReportDeliveries(args: FundRef & { reportId: Id<"fundMonthlyReports"> }) {
+  const deliveries = usePaginatedQuery(api.fundReports.deliveries, args, { initialNumItems: 12 });
+  const retry = useMutation(api.fundReports.retry);
+  return <SectionCard title="Report email delivery" bodyClassName="fund-card-body">
+    {!deliveries.results.length && <p>No delivery records.</p>}
+    <ul className="fund-admin-list">{deliveries.results.map((job) => <li key={job.id}>
+      <strong>{job.name}</strong><p>{titleCase(job.status)} · {job.attempts} send attempts</p>
+      {job.status === "failed" && <FundForm label="Retry report email" submit={() => retry({ fundId: args.fundId, id: job.id })} />}
+    </li>)}</ul>
+    {deliveries.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => deliveries.loadMore(12)}>More deliveries</button>}
+  </SectionCard>;
+}
+
+function titleCase(value: string) {
+  const spaced = value.replace(/([A-Z])/g, " $1").toLowerCase();
+  return spaced.slice(0, 1).toUpperCase() + spaced.slice(1);
+}
+
+export function FundAudit({ fundId, onHome }: FundRef & { onHome: () => void }) {
+  const events = usePaginatedQuery(api.fundDashboard.audit, { fundId }, { initialNumItems: 20 });
+  return <section className="page-stack fund-contributions" aria-labelledby="audit-heading">
+    <PageHeader id="audit-heading" title="Audit history" action={<button type="button" className="btn-secondary" onClick={onHome}>Back to fund home</button>} />
+    {!events.results.length && <p>{events.status === "LoadingFirstPage" ? "Opening audit history…" : "No audit records available."}</p>}
+    {events.results.length > 0 && <Card><ul className="surface-body fund-admin-list">{events.results.map((item) => <li key={item.id}>
+      <strong>{titleCase(item.action)}</strong><p>{item.actor} · {formatConstitutionDate(item.at)}</p>
+      <p>Record {item.resource}</p>{item.note && <p>{item.note}</p>}
+    </li>)}</ul></Card>}
+    {events.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => events.loadMore(20)}>Older events</button>}
+  </section>;
+}
+
+export function FundLoans({ fundId, onHome }: FundRef & { onHome: () => void }) {
+  const loans = usePaginatedQuery(api.fundLoans.list, { fundId }, { initialNumItems: 12 });
+  return <section className="page-stack fund-contributions" aria-labelledby="loans-heading">
+    <PageHeader id="loans-heading" title="Loans" action={<button type="button" className="btn-secondary" onClick={onHome}>Back to fund home</button>} />
+    {!loans.results.length && <p>{loans.status === "LoadingFirstPage" ? "Loading loans…" : "No loan records available."}</p>}
+    {loans.results.map((loan) => <Loan key={loan.id} fundId={fundId} loan={loan} />)}
+    {loans.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => loans.loadMore(12)}>More loans</button>}
+  </section>;
+}
+
+type LoanItem = FunctionReturnType<typeof api.fundLoans.list>["page"][number];
+function Loan({ fundId, loan }: FundRef & { loan: LoanItem }) {
+  const history = usePaginatedQuery(api.fundLoans.history, { fundId, loanId: loan.id }, { initialNumItems: 8 });
+  const record = useMutation(api.fundLoans.record);
+  return <SectionCard title={loan.borrower} bodyClassName="fund-card-body">
+    <p>{pounds(loan.principalPence)} originally lent · {pounds(loan.outstandingPence)} outstanding</p>
+    <p>{loan.terms}</p>
+    {loan.installments.length > 0 && <details><summary>Repayment schedule</summary>
+      <ul className="fund-admin-list">{loan.installments.map((item) => <li key={item.day}>
+        <strong>{item.day} · {item.status}</strong><p>{pounds(item.amountPence)} scheduled · {pounds(item.remainingPence)} remaining</p>
+      </li>)}</ul>
+    </details>}
+    {loan.canRecord && loan.outstandingPence > 0 && <FundForm label="Record loan movement" submit={(data) => record({ fundId, loanId: loan.id,
+      day: field(data, "day"), amountPence: amount(data), kind: field(data, "kind") === "writeOff" ? "writeOff" : "repayment",
+      reference: field(data, "reference"), expectedPence: loan.outstandingPence })}>
+      <label>Movement<select className="form-input" name="kind"><option value="repayment">Bank repayment</option><option value="writeOff">Agreed write-off</option></select></label>
+      <FundField name="day" label="Movement date" type="date" /><FundField name="pounds" label="Amount (£)" type="decimal" />
+      <FundField name="reference" label="Bank reference or write-off approval" />
+    </FundForm>}
+    <ul className="fund-admin-list">{history.results.map((item) => <li key={item.id}>
+      <strong>{item.day} · {item.kind === "repayment" ? "Repaid" : "Written off"} {pounds(item.amountPence)}</strong><p>{item.reason}</p>
+    </li>)}</ul>
+    {history.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => history.loadMore(8)}>Earlier loan movements</button>}
+  </SectionCard>;
+}

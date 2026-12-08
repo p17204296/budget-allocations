@@ -68,6 +68,7 @@ export function SaveForm({
     });
   });
   const activate = useFloatingSave({
+    manual: true,
     visible: state.dirty || saving,
     title: saveTitle,
     status: saving

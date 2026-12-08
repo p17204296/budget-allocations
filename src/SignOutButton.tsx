@@ -5,7 +5,11 @@ import { Icon } from "./components/ui";
 
 import { useNavigationGuard } from "./hooks/NavigationGuard";
 
-export function SignOutButton() {
+export function SignOutButton({ onSignOut, label = "Sign out", className = "sign-out-button" }: {
+  onSignOut?: () => void;
+  label?: string;
+  className?: string;
+}) {
   const { isAuthenticated } = useConvexAuth();
   const { navigate, busy } = useNavigationGuard();
   const { signOut } = useAuthActions();
@@ -16,13 +20,16 @@ export function SignOutButton() {
 
   return (
     <button
-      className="sign-out-button"
-      aria-label="Sign out"
+      className={className}
+      aria-label={label}
       disabled={busy}
-      onClick={() => void navigate(() => signOut())}
+      onClick={() => void navigate(async () => {
+        await signOut();
+        onSignOut?.();
+      })}
     >
       <Icon name="logout" className="h-4 w-4" />
-      <span>Sign out</span>
+      <span>{label}</span>
     </button>
   );
 }

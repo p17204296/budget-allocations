@@ -13,6 +13,7 @@ export type IconName =
   | "wallet"
   | "shield"
   | "mail"
+  | "document"
   | "lock"
   | "currency"
   | "property"
@@ -27,6 +28,9 @@ export type IconName =
   | "spark"
   | "feedback"
   | "close"
+  | "chevron"
+  | "check"
+  | "people"
   | "logout";
 
 const paths: Record<IconName, ReactNode> = {
@@ -42,6 +46,7 @@ const paths: Record<IconName, ReactNode> = {
   wallet: <><path d="M4 7h15a2 2 0 0 1 2 2v10H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12v4"/><path d="M16 12h5v4h-5a2 2 0 0 1 0-4Z"/></>,
   shield: <path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/>,
   mail: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></>,
+  document: <><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 12h6m-6 4h6"/></>,
   lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
   currency: <><circle cx="12" cy="12" r="9"/><path d="M16 8.5c-.7-1-1.8-1.5-3.2-1.5-2 0-3.3 1-3.3 2.5 0 3.8 7 1.7 7 5.2 0 1.5-1.4 2.5-3.5 2.5-1.6 0-3-.6-3.8-1.8"/><path d="M13 5v14"/></>,
   property: <><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></>,
@@ -56,6 +61,9 @@ const paths: Record<IconName, ReactNode> = {
   spark: <><path d="m12 3 1.3 4.2L17 9l-3.7 1.8L12 15l-1.3-4.2L7 9l3.7-1.8L12 3Z"/><path d="m19 15 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7L19 15Z"/></>,
   feedback: <><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z"/><path d="M8 9h8M8 13h5"/></>,
   close: <><path d="m6 6 12 12"/><path d="m18 6-12 12"/></>,
+  chevron: <path d="m9 18 6-6-6-6"/>,
+  check: <path d="m5 12 4 4L19 6"/>,
+  people: <><circle cx="9" cy="7" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2H3ZM16 4a3 3 0 0 1 0 6m1 3a5 5 0 0 1 4 5v2h-3"/></>,
   logout: <><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/></>,
 };
 
@@ -63,17 +71,17 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
   return <svg aria-hidden="true" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <section className={`surface ${className}`}>{children}</section>;
+export function Card({ children, className = "", labelledBy }: { children: ReactNode; className?: string; labelledBy?: string }) {
+  return <section className={`surface ${className}`} aria-labelledby={labelledBy}>{children}</section>;
 }
 
-export function PageHeader({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description: ReactNode; action?: ReactNode }) {
+export function PageHeader({ eyebrow, title, description, action, id }: { eyebrow?: string; title: string; description?: ReactNode; action?: ReactNode; id?: string }) {
   return (
     <header className="page-heading">
       <div>
         {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
-        <h1>{title}</h1>
-        <div className="page-heading-copy">{description}</div>
+        <h1 id={id}>{title}</h1>
+        {description && <div className="page-heading-copy">{description}</div>}
       </div>
       {action ? <div className="page-heading-action">{action}</div> : null}
     </header>
@@ -88,8 +96,19 @@ export function EmptyState({ title, description }: { title: string; description:
   return <div className="empty-state"><span className="empty-state-mark"><Icon name="spark" /></span><h3>{title}</h3><p>{description}</p></div>;
 }
 
-export function SectionTitle({ title, subtitle, accent = "ink", value }: { title: string; subtitle?: string; accent?: "ink" | "amber" | "mint" | "coral"; value?: string }) {
-  return <div className="section-title"><div className="section-title-copy"><span className={`section-dot dot-${accent}`} /><div><h2>{title}</h2>{subtitle ? <p>{subtitle}</p> : null}</div></div>{value ? <strong>{value}</strong> : null}</div>;
+type SectionTitleProps = { title: string; subtitle?: string; accent?: "ink" | "amber" | "mint" | "coral"; value?: string; id?: string };
+
+export function SectionTitle({ title, subtitle, accent = "ink", value, id }: SectionTitleProps) {
+  return <div className="section-title"><div className="section-title-copy"><span className={`section-dot dot-${accent}`} /><div><h2 id={id}>{title}</h2>{subtitle ? <p>{subtitle}</p> : null}</div></div>{value ? <strong>{value}</strong> : null}</div>;
+}
+
+export function SectionCard({ children, className, bodyClassName = "", ...heading }: SectionTitleProps & {
+  children: ReactNode; className?: string; bodyClassName?: string;
+}) {
+  return <Card className={className} labelledBy={heading.id}>
+    <SectionTitle {...heading} />
+    <div className={`surface-body ${bodyClassName}`}>{children}</div>
+  </Card>;
 }
 
 export function ConfirmDialog({ open, title, description, confirmLabel = "Delete", onConfirm, onCancel }: {

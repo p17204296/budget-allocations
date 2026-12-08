@@ -1,5 +1,6 @@
 import { getCurrencySymbol } from "../lib/currency";
-import { Card, Icon } from "./ui";
+import type { ReactNode } from "react";
+import { Card, Icon, type IconName } from "./ui";
 
 interface SummaryDashboardProps {
   totalIncome: number;
@@ -10,6 +11,28 @@ interface SummaryDashboardProps {
   currency: string;
 }
 
+export function SummaryCard({ icon, title, label, value, negative, status, children, heading = "h2" }: {
+  icon: IconName;
+  title: string;
+  label: string;
+  value: string;
+  negative?: boolean;
+  status?: { text: string; needsAttention: boolean };
+  children: ReactNode;
+  heading?: "h1" | "h2";
+}) {
+  const Heading = heading;
+  return <Card className="summary-card">
+    <div className="summary-hero">
+      <div className="summary-kicker"><span><Icon name={icon} /></span>{title}</div>
+      <p>{label}</p>
+      <Heading className={negative ? "negative" : ""}>{value}</Heading>
+      {status && <div className={`balance-status ${status.needsAttention ? "over" : "on-track"}`}><span />{status.text}</div>}
+    </div>
+    <div className="summary-breakdown">{children}</div>
+  </Card>;
+}
+
 export function SummaryDashboard({ totalIncome, totalEssentials, totalSavings, totalOutgoings, netTotal, currency }: SummaryDashboardProps) {
   const symbol = getCurrencySymbol(currency);
   const essentialPercent = totalIncome > 0 ? (totalEssentials / totalIncome) * 100 : 0;
@@ -17,14 +40,9 @@ export function SummaryDashboard({ totalIncome, totalEssentials, totalSavings, t
   const usedPercent = Math.min(100, essentialPercent + savingsPercent);
 
   return (
-    <Card className="summary-card">
-      <div className="summary-hero">
-        <div className="summary-kicker"><span><Icon name="wallet" /></span> Monthly position</div>
-        <p>Available after your plan</p>
-        <h1 className={netTotal < 0 ? "negative" : ""}>{netTotal < 0 ? "−" : ""}{symbol}{Math.abs(netTotal).toLocaleString()}</h1>
-        <div className={`balance-status ${netTotal < 0 ? "over" : "on-track"}`}><span />{netTotal < 0 ? "Budget needs attention" : "You’re within budget"}</div>
-      </div>
-      <div className="summary-breakdown">
+    <SummaryCard icon="wallet" title="Monthly position" label="Available after your plan" heading="h1" negative={netTotal < 0}
+      value={`${netTotal < 0 ? "−" : ""}${symbol}${Math.abs(netTotal).toLocaleString()}`}
+      status={{ needsAttention: netTotal < 0, text: netTotal < 0 ? "Budget needs attention" : "You’re within budget" }}>
         <div className="summary-row"><span>Monthly income</span><strong>{symbol}{totalIncome.toLocaleString()}</strong></div>
         <div className="summary-row"><span>Total allocated</span><strong>{symbol}{totalOutgoings.toLocaleString()}</strong></div>
         <div className="allocation-meter" aria-label={`${usedPercent.toFixed(0)} percent of income allocated`}>
@@ -35,7 +53,6 @@ export function SummaryDashboard({ totalIncome, totalEssentials, totalSavings, t
           <div><span className="legend-dot essential"/><p>Essentials</p><strong>{symbol}{totalEssentials.toLocaleString()}</strong></div>
           <div><span className="legend-dot saving"/><p>Savings</p><strong>{symbol}{totalSavings.toLocaleString()}</strong></div>
         </div>
-      </div>
-    </Card>
+    </SummaryCard>
   );
 }
