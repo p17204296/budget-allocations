@@ -105,7 +105,8 @@ export const audit = query({
     if (!member?.roles.some((role) => role === "administrator" || role === "treasurer")) return empty;
     const page = await ctx.db.query("fundAuditEvents").withIndex("by_fund", (q) => q.eq("fundId", fundId)).order("desc").paginate(paginationOpts);
     return { ...page, page: await Promise.all(page.page.map(async ({ _id: id, actorId, action, resource, note, _creationTime: at }) => {
-      const actor = actorId ? await ctx.db.get("users", actorId) : null;
+      // Ballot identities are shared only through the results of closed named votes.
+      const actor = actorId && action !== "ballotRecorded" ? await ctx.db.get("users", actorId) : null;
       return { id, actor: actor?.name || actor?.email || "Fund system", action, resource, note, at };
     })) };
   },

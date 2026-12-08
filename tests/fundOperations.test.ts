@@ -23,7 +23,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 async function setup() {
   const t = convexTest({ schema, modules, transactionLimits: true });
   const identities = await t.run(async (ctx) => ({
-    adminId: await ctx.db.insert("users", { email: "operations-admin@example.test" }),
+    adminId: await ctx.db.insert("users", { email: "operations-admin@example.test", name: "Synthetic administrator" }),
     secondId: await ctx.db.insert("users", { email: "operations-second@example.test" }),
     ownerId: await ctx.db.insert("users", { email: "operations-owner@example.test" }),
     voterId: await ctx.db.insert("users", { email: "operations-voter@example.test" }),
@@ -292,6 +292,58 @@ describe("fund voting and payouts", () => {
     expect(await admin.query(api.fundPayouts.detail, root)).toMatchObject({ actualPence: 8000 });
     const { page: entries } = await admin.query(api.fundLedger.entries, { fundId, paginationOpts: page });
     expect(entries).toContainEqual(expect.objectContaining({ id: payoutEntryId, kind: "payout", cashPence: -8000 }));
+  });
+
+  it("publishes names only after a named vote closes and keeps legacy votes private", async () => {
+    const { t, admin, second, owner, voter, outsider, fundId, members, accept, check, newClaim, openVote } = await setup();
+    const fund = { fundId };
+    await check(190000);
+    expect(await owner.query(api.fundVotes.settings, fund)).toBe("anonymous");
+    expect(await outsider.query(api.fundVotes.settings, fund)).toBeNull();
+    for (const account of [second, owner, outsider]) {
+      await expect(account.mutation(api.fundVotes.setVisibility, { fundId, visibility: "named" })).rejects.toThrow(/administrator/i);
+    }
+
+    const { ref: anonymousClaim } = await newClaim();
+    const anonymousVote = await openVote(anonymousClaim);
+    await t.run((ctx) => ctx.db.patch("fundVotes", anonymousVote.voteId, { ballotVisibility: undefined }));
+    await admin.mutation(api.fundVotes.cast, { ...anonymousVote, yes: true });
+    await admin.mutation(api.fundVotes.setVisibility, { fundId, visibility: "named" });
+    expect(await voter.query(api.fundVotes.detail, anonymousClaim)).toMatchObject({ visibility: "anonymous", ballot: null });
+    await second.mutation(api.fundVotes.cast, { ...anonymousVote, yes: true });
+    expect(await admin.query(api.fundVotes.namedBallots, anonymousVote)).toBeNull();
+    expect(await admin.query(api.fundVotes.detail, anonymousClaim)).toMatchObject({ status: "passed", ballot: true, visibility: "anonymous" });
+
+    const { ref: namedClaim } = await newClaim();
+    await expect(second.mutation(api.fundVotes.start, { ...namedClaim, amountPence: 8000, publicSummary: "Urgent repair", expectedVisibility: "anonymous" }))
+      .rejects.toThrow(/privacy changed/);
+    const namedVote = await openVote(namedClaim);
+    await expect(admin.mutation(api.fundVotes.cast, { ...namedVote, yes: true })).rejects.toThrow(/Review who can see your ballot/);
+    const namedBallot = { ...namedVote, expectedVisibility: "named" } as const;
+    await admin.mutation(api.fundVotes.cast, { ...namedBallot, yes: true });
+    await second.mutation(api.fundVotes.cast, { ...namedBallot, yes: false });
+    expect(await owner.query(api.fundVotes.detail, namedClaim)).toMatchObject({ visibility: "named", status: "open" });
+    expect(await admin.query(api.fundVotes.namedBallots, namedVote)).toBeNull();
+    await admin.mutation(api.fundVotes.setVisibility, { fundId, visibility: "anonymous" });
+    await accept(voter);
+    await voter.mutation(api.fundVotes.cast, { ...namedBallot, yes: true });
+
+    const names = await owner.query(api.fundVotes.namedBallots, namedVote);
+    expect(names).toHaveLength(3);
+    expect(names).toContainEqual(expect.objectContaining({ name: "Synthetic administrator", yes: true }));
+    expect(names).toContainEqual(expect.objectContaining({ name: "Synthetic member", yes: false }));
+    expect(await outsider.query(api.fundVotes.namedBallots, namedVote)).toBeNull();
+    const otherFundId = await outsider.mutation(api.fundMembership.create, { name: "Other test fund" });
+    expect(await outsider.query(api.fundVotes.namedBallots, { fundId: otherFundId, voteId: namedVote.voteId })).toBeNull();
+    expect((await owner.query(api.fundVotes.history, { ...namedClaim, paginationOpts: page })).page[0]?.visibility).toBe("named");
+    const events = (await admin.query(api.fundDashboard.audit, { fundId, paginationOpts: page })).page;
+    const recorded = events.filter((event) => event.action === "ballotRecorded");
+    expect(recorded.length).toBeGreaterThan(0);
+    expect(recorded.every((event) => event.actor === "Fund system")).toBe(true);
+    expect(events.some((event) => event.action === "ballotVisibilityChanged")).toBe(true);
+
+    await admin.mutation(api.fundMembership.change, { fundId, membershipId: members.second, reason: "Revoke membership", change: { kind: "suspend" } });
+    expect(await second.query(api.fundVotes.namedBallots, namedVote)).toBeNull();
   });
 
   it("restores access only via approved account-bound agreement and leaves prior roles removed", async () => {

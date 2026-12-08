@@ -3,10 +3,10 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { claimRef } from "./claimValidators";
-import { decisionLimits, loanPlan, voteStatus } from "./fundDecisionValidators";
+import { ballotVisibility, decisionLimits, loanPlan, voteStatus } from "./fundDecisionValidators";
 import { paginated } from "./fundValidators";
-import { getActiveFundMembership, getCurrentFundMember, requireFundTreasurer } from "./lib/fundAccess";
-import { constitutionConsent, requireConstitutionConsent } from "./lib/constitutionConsent";
+import { getActiveFundMembership, getCurrentFundMember, requireFundAdministrator, requireFundTreasurer } from "./lib/fundAccess";
+import { constitutionConsent, fundMemberDisplayName, requireConstitutionConsent } from "./lib/constitutionConsent";
 import { evaluateClaim, yesThreshold } from "./lib/fundEligibility";
 import { audit, label, pence } from "./lib/fundLedger";
 import { finishVote, holdVote, reserveVote, voteBlock } from "./lib/fundVoting";
@@ -16,6 +16,28 @@ import { londonDay } from "./lib/londonCalendar";
 const voteRef = { fundId: v.id("funds"), voteId: v.id("fundVotes") };
 const empty = { page: [], continueCursor: "", isDone: true };
 const dayMs = 86_400_000;
+
+export const settings = query({
+  args: { fundId: v.id("funds") }, returns: v.union(v.null(), ballotVisibility),
+  handler: async (ctx, { fundId }) => {
+    if (!await getCurrentFundMember(ctx, fundId)) return null;
+    const fund = await ctx.db.get("funds", fundId);
+    return fund?.ballotVisibility ?? "anonymous";
+  },
+});
+
+export const setVisibility = mutation({
+  args: { fundId: v.id("funds"), visibility: ballotVisibility }, returns: v.null(),
+  handler: async (ctx, { fundId, visibility }) => {
+    const admin = await requireFundAdministrator(ctx, fundId);
+    const fund = await ctx.db.get("funds", fundId);
+    const previous = fund?.ballotVisibility ?? "anonymous";
+    if (previous === visibility) return null;
+    await ctx.db.patch("funds", fundId, { ballotVisibility: visibility });
+    await audit(ctx, fundId, admin.userId, "ballotVisibilityChanged", fundId, `${previous} → ${visibility}`);
+    return null;
+  },
+});
 
 export const review = query({
   args: claimRef, returns: v.union(v.null(), decisionLimits),
@@ -46,11 +68,16 @@ export const linkEvent = mutation({
 
 export const start = mutation({
   args: { ...claimRef, amountPence: v.number(), publicSummary: v.string(), exceptionReason: v.optional(v.string()),
-    reissueReason: v.optional(v.string()), loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()), loanPlan: v.optional(loanPlan) },
+    reissueReason: v.optional(v.string()), loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()), loanPlan: v.optional(loanPlan),
+    expectedVisibility: v.optional(ballotVisibility) },
   returns: v.id("fundVotes"),
-  handler: async (ctx, { fundId, id, amountPence, publicSummary, exceptionReason, reissueReason, loanPence, loanTerms, loanPlan: proposedPlan }) => {
+  handler: async (ctx, { fundId, id, amountPence, publicSummary, exceptionReason, reissueReason, loanPence, loanTerms, loanPlan: proposedPlan, expectedVisibility }) => {
     const now = Date.now();
     const actor = await requireFundTreasurer(ctx, fundId);
+    const visibility = (await ctx.db.get("funds", fundId))?.ballotVisibility ?? "anonymous";
+    if (expectedVisibility && expectedVisibility !== visibility) {
+      throw new ConvexError("Voting privacy changed. Review the new setting before opening the vote.");
+    }
     const claim = await ctx.db.get("fundClaims", id);
     if (claim?.fundId !== fundId || !["submitted", "voting", "paymentHold", "declined"].includes(claim.status) || claim.payoutId) {
       throw new ConvexError("Claim unavailable for voting.");
@@ -97,7 +124,7 @@ export const start = mutation({
       voters, voterEvidence, status: holdReason ? "held" : "open", amountPence,
       yesRequired: yesThreshold(voters.length, amountPence, data.limits.exception, data.rules),
       yes: 0, no: 0, closesAt, limits: data.limits, exceptionReason: exception, holdReason, loanPence, loanTerms: terms,
-      loanPlan: loanPence ? proposedPlan : undefined,
+      loanPlan: loanPence ? proposedPlan : undefined, ballotVisibility: visibility,
     });
     await ctx.db.patch("fundClaims", id, { voteId, status: "voting", publicSummary: summary, publicAt: claim.publicAt ?? now, holdReason });
     await audit(ctx, fundId, actor.userId, "voteOpened", voteId);
@@ -111,12 +138,16 @@ export const start = mutation({
 });
 
 export const cast = mutation({
-  args: { ...voteRef, yes: v.boolean() },
+  args: { ...voteRef, yes: v.boolean(), expectedVisibility: v.optional(ballotVisibility) },
   returns: v.union(v.literal("recorded"), v.literal("held"), v.literal("closed")),
-  handler: async (ctx, { fundId, voteId, yes }) => {
+  handler: async (ctx, { fundId, voteId, yes, expectedVisibility }) => {
     const now = Date.now();
     const [actor, vote] = await Promise.all([getCurrentFundMember(ctx, fundId), ctx.db.get("fundVotes", voteId)]);
     if (!actor || vote?.fundId !== fundId || !vote.voters.includes(actor._id)) throw new ConvexError("You are not eligible to vote on this proposal.");
+    const visibility = vote.ballotVisibility ?? "anonymous";
+    if ((expectedVisibility ?? "anonymous") !== visibility) {
+      throw new ConvexError("Review who can see your ballot before voting. Reload the proposal if the privacy setting is missing.");
+    }
     const existing = await ctx.db.query("fundBallots").withIndex("by_vote_and_member", (q) =>
       q.eq("voteId", voteId).eq("membershipId", actor._id)).unique();
     if (existing?.yes === yes) return "recorded";
@@ -128,7 +159,8 @@ export const cast = mutation({
     if (blocker) { await holdVote(ctx, claim, vote, blocker); return "held"; }
     if (now >= vote.closesAt) { await finishVote(ctx, claim, vote, now); return "closed"; }
     await requireConstitutionConsent(ctx, fundId, actor.userId, now);
-    await ctx.db.insert("fundBallots", { fundId, voteId, membershipId: actor._id, userId: actor.userId, yes });
+    const voterName = visibility === "named" ? await fundMemberDisplayName(ctx, fundId, actor.userId) ?? undefined : undefined;
+    await ctx.db.insert("fundBallots", { fundId, voteId, membershipId: actor._id, userId: actor.userId, yes, voterName });
     const counts = { yes: vote.yes + Number(yes), no: vote.no + Number(!yes) };
     await ctx.db.patch("fundVotes", vote._id, counts);
     await audit(ctx, fundId, actor.userId, "ballotRecorded", voteId);
@@ -191,6 +223,7 @@ export const detail = query({
   returns: v.union(v.null(), v.object({
     claimId: v.id("fundClaims"), voteId: v.id("fundVotes"), summary: v.string(), status: voteStatus,
     amountPence: v.number(), yes: v.number(), no: v.number(), yesRequired: v.number(), voters: v.number(),
+    visibility: ballotVisibility,
     closesAt: v.number(), version: v.number(), canVote: v.boolean(), agreementRequired: v.boolean(), ballot: v.union(v.null(), v.boolean()),
     holdReason: v.union(v.null(), v.string()), loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()),
     loanPlan: v.optional(loanPlan),
@@ -212,6 +245,7 @@ export const detail = query({
     return {
       claimId: claim._id, voteId: vote._id, summary: claim.publicSummary ?? "Fund claim",
       status: blocker ? "held" : vote.status, amountPence: vote.amountPence, yes: vote.yes, no: vote.no, yesRequired: vote.yesRequired,
+      visibility: vote.ballotVisibility ?? "anonymous",
       voters: vote.voters.length, closesAt: vote.closesAt, version: vote.limits.version, loanPence: vote.loanPence, loanTerms: vote.loanTerms,
       loanPlan: vote.loanPlan,
       canVote: assigned && !ballot && !blocker && !agreementRequired && vote.status === "open" && vote.closesAt > now,
@@ -222,17 +256,28 @@ export const detail = query({
   },
 });
 
+export const namedBallots = query({
+  args: voteRef,
+  returns: v.union(v.null(), v.array(v.object({ id: v.id("fundBallots"), name: v.string(), yes: v.boolean() }))),
+  handler: async (ctx, { fundId, voteId }) => {
+    const [viewer, vote] = await Promise.all([getCurrentFundMember(ctx, fundId), ctx.db.get("fundVotes", voteId)]);
+    if (!viewer || vote?.fundId !== fundId || vote.ballotVisibility !== "named" || vote.status === "open" || vote.status === "held") return null;
+    const ballots = await ctx.db.query("fundBallots").withIndex("by_vote_and_member", (q) => q.eq("voteId", voteId)).take(200);
+    return ballots.map((ballot) => ({ id: ballot._id, name: ballot.voterName ?? "Fund member", yes: ballot.yes }));
+  },
+});
+
 export const history = query({
   args: { ...claimRef, paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({ id: v.id("fundVotes"), at: v.number(), status: voteStatus, amountPence: v.number(),
-    yes: v.number(), no: v.number(), yesRequired: v.number(), voterCount: v.number(), version: v.number(), reason: v.optional(v.string()) })),
+    yes: v.number(), no: v.number(), yesRequired: v.number(), voterCount: v.number(), version: v.number(), visibility: ballotVisibility, reason: v.optional(v.string()) })),
   handler: async (ctx, { fundId, id, paginationOpts }) => {
     const [member, claim] = await Promise.all([getCurrentFundMember(ctx, fundId), ctx.db.get("fundClaims", id)]);
     if (!member || claim?.fundId !== fundId || !claim.publicSummary) return empty;
     const page = await ctx.db.query("fundVotes").withIndex("by_claim", (q) => q.eq("claimId", id)).order("desc").paginate(paginationOpts);
     return { ...page, page: page.page.map((vote) => ({
       id: vote._id, at: vote._creationTime, status: vote.status, amountPence: vote.amountPence, yes: vote.yes, no: vote.no,
-      yesRequired: vote.yesRequired, voterCount: vote.voters.length, version: vote.limits.version, reason: vote.holdReason,
+      yesRequired: vote.yesRequired, voterCount: vote.voters.length, version: vote.limits.version, visibility: vote.ballotVisibility ?? "anonymous", reason: vote.holdReason,
     })) };
   },
 });

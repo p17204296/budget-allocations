@@ -4,19 +4,19 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
-import { dashboardGreeting, DashboardRoles, type DashboardAccount } from "./DashboardIdentity";
+import { dashboardGreeting, type DashboardAccount } from "./DashboardIdentity";
+import { FundRoleLabels } from "./FundRoles";
 import { claimStatusLabels } from "./FundDecisions";
 import { SummaryCard } from "./SummaryDashboard";
-import { Card, EmptyState, PageHeader, SectionCard } from "./ui";
+import { Card, EmptyState, Icon, PageHeader, SectionCard } from "./ui";
 import { amount, field, FundField, FundForm, pounds } from "./FundForm";
 
 type FundRef = { fundId: Id<"funds"> };
 type Report = NonNullable<FunctionReturnType<typeof api.fundReports.read>>;
-type FundRole = NonNullable<FunctionReturnType<typeof api.fundDashboard.home>>["viewer"]["roles"][number];
-const roleLabels = { administrator: "Fund administrator", treasurer: "Treasurer" } satisfies Record<FundRole, string>;
 
-export function FundOverview({ fundId, name, account, onClaim, onPage, onManage, onSetup }: FundRef & {
+export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, onManage, onSetup }: FundRef & {
   account?: DashboardAccount;
+  onRoles: () => void;
   onManage?: () => void;
   onSetup?: () => void;
   name: string; onClaim: (id: Id<"fundClaims">) => void;
@@ -34,7 +34,10 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onManage,
   return <section className="page-stack" aria-labelledby="fund-home-title">
     <PageHeader id="fund-home-title" title={name} description={<>
       <p className="dashboard-greeting">{dashboardGreeting(account, viewer?.agreementName)}</p>
-      {viewer && <DashboardRoles roles={viewer.roles.length ? viewer.roles.map((role) => roleLabels[role]) : ["Fund member"]} />}
+      {viewer && <FundRoleLabels roles={viewer.roles} />}
+      <button type="button" className="fund-role-guide" title="Learn what each fund role can do and see who holds it" onClick={onRoles}>
+        <Icon name="people" />Roles and members
+      </button>
     </>} action={onManage &&
       <button type="button" className="btn-secondary" onClick={onManage}>Manage fund</button>} />
     {onSetup && loanRules === null && <SectionCard title="Set up your fund" bodyClassName="fund-card-body">

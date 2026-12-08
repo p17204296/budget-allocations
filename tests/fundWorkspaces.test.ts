@@ -81,6 +81,26 @@ describe("fund workspace access", () => {
     expect(await treasurer.query(api.fundDashboard.home, { fundId })).toBeNull();
   });
 
+  it("shows active fund members and roles without disclosing contact details", async () => {
+    const { t, member, personal, guest, administrator, fundId, otherFundId, membership } = await setup();
+    const directory = { fundId, paginationOpts };
+    const before = await member.query(api.fundMembership.directory, directory);
+    expect(before.page).toHaveLength(3);
+    expect(before.page).toContainEqual({ id: membership, name: "Fund member", roles: [], isCurrentUser: true });
+    expect(before.page).toContainEqual(expect.objectContaining({ roles: ["administrator"] }));
+    for (const entry of before.page) expect(entry).not.toHaveProperty("email");
+    for (const account of [t, guest, personal]) {
+      expect((await account.query(api.fundMembership.directory, directory)).page).toEqual([]);
+    }
+    expect((await personal.query(api.fundMembership.directory, { ...directory, fundId: otherFundId })).page).toHaveLength(1);
+
+    await administrator.mutation(api.fundMembership.change, {
+      fundId, membershipId: membership, reason: "Revoke directory access", change: { kind: "suspend" },
+    });
+    expect((await member.query(api.fundMembership.directory, directory)).page).toEqual([]);
+    expect((await administrator.query(api.fundMembership.directory, directory)).page.some((entry) => entry.id === membership)).toBe(false);
+  });
+
   it.each(["suspended", "former"] as const)("revokes reads and writes when membership becomes %s", async (status) => {
     const { t, member, fundId, fundWorkspace, membership } = await setup();
     await member.mutation(api.workspaces.setOpeningWorkspace, { workspace: fundWorkspace });

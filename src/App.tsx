@@ -20,6 +20,7 @@ import { FundDocuments } from "./components/FundDocuments";
 import { FundClaims } from "./components/FundClaims";
 import { FundContributions } from "./components/FundContributions";
 import { FundLedger } from "./components/FundLedger";
+import { FundRoles } from "./components/FundRoles";
 import { FundAudit, FundLoans, FundOverview, FundReports } from "./components/FundOverview";
 import { WorkspaceLayout, type WorkspaceTab } from "./components/WorkspaceLayout";
 import type { DashboardAccount } from "./components/DashboardIdentity";
@@ -348,7 +349,7 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
   page: string;
   resourceId?: string;
   onHome: () => void;
-  onOpenPage: (...args: [page: "manage" | "constitution" | "documents" | "publish" | "claims" | "review" | "contributions" | "reports" | "ledger" | "audit" | "loans"] |
+  onOpenPage: (...args: [page: "manage" | "constitution" | "documents" | "publish" | "claims" | "review" | "contributions" | "reports" | "ledger" | "audit" | "loans" | "roles"] |
     [page: "constitution", versionId: Id<"constitutionVersions">] | [page: "claims", claimId: Id<"fundClaims">] | [page: "reports", month: string]) => void;
 }) {
   const canManage = useQuery(api.fundMembership.canManage, { fundId: fund.fundId });
@@ -365,6 +366,7 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
   if (page === "reports") return <FundReports fundId={fund.fundId} month={resourceId} onHome={onHome} onOpen={(month) => onOpenPage("reports", month)} />;
   if (page === "audit") return <FundAudit fundId={fund.fundId} onHome={onHome} />;
   if (page === "loans") return <FundLoans fundId={fund.fundId} onHome={onHome} />;
+  if (page === "roles") return <FundRoles fundId={fund.fundId} onHome={onHome} />;
   if (page === "publish" && canManage) return <ConstitutionEditor fundId={fund.fundId} onBack={() => onOpenPage("manage")} />;
   if (page === "manage" && canManage) return (
     <section className="page-stack" aria-labelledby="manage-fund-heading">
@@ -375,7 +377,7 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
       <FundAdministration fundId={fund.fundId} />
     </section>
   );
-  if (!page) return <FundOverview fundId={fund.fundId} name={fund.name} account={account} onClaim={(id) => onOpenPage("claims", id)} onPage={onOpenPage}
+  if (!page) return <FundOverview fundId={fund.fundId} name={fund.name} account={account} onClaim={(id) => onOpenPage("claims", id)} onPage={onOpenPage} onRoles={() => onOpenPage("roles")}
     onManage={canManage ? () => onOpenPage("manage") : undefined}
     onSetup={canManage ? () => onOpenPage("publish") : undefined} />;
   return (

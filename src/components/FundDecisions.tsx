@@ -39,7 +39,7 @@ export function FundDecision({ fundId, claimId, claim, sharedId }: FundRef & { c
     {vote && <VotePanel fundId={fundId} vote={vote} manage={canReview} />}
     {canReview && claim && <ManageDecision fundId={fundId} id={id} claim={claim} vote={vote ?? null} />}
     {claim?.submittedAt && <PayoutView fundId={fundId} id={id} />}
-    {Boolean(vote || claim?.submittedAt || sharedId) && <VoteHistory fundId={fundId} id={id} />}
+    {Boolean(vote || claim?.submittedAt || sharedId) && <VoteHistory fundId={fundId} id={id} currentVoteId={vote?.voteId} />}
   </>;
 }
 
@@ -53,7 +53,7 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
   async function ballot(yes: boolean) {
     setBusy(true); setError(""); setMessage("");
     try {
-      const result = await cast({ ...args, yes });
+      const result = await cast({ ...args, yes, expectedVisibility: vote.visibility });
       setMessage(result === "recorded" ? "Your ballot was recorded." : result === "held" ? "The vote is on hold." : "The vote has closed.");
     } catch (reason) { setError(fundError(reason)); }
     finally { setBusy(false); }
@@ -65,6 +65,8 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
     {vote.loanPlan && <p>{vote.loanPlan.installments} monthly instalments from {vote.loanPlan.firstDueDay}.</p>}
     <p>{voteLabels[vote.status]} · {vote.yes} yes and {vote.no} no. {vote.yesRequired} of {vote.voters} yes votes required.</p>
     <p>Closes {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }).format(vote.closesAt)} London time</p>
+    {vote.visibility === "named" ? <p><strong>Named vote.</strong> Fund members can see each voter’s name and choice after voting closes.</p>
+      : <p><strong>Anonymous vote.</strong> Fund members see the totals. You can see your own choice.</p>}
     {vote.holdReason && <p>{vote.holdReason}</p>}
     {vote.agreementRequired && <p>Review and accept the current constitution before voting.</p>}
     {vote.ballot !== null && <p>Your recorded vote is {vote.ballot ? "Yes" : "No"}.</p>}
@@ -73,6 +75,7 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
       <button className="btn-secondary" type="button" disabled={busy} onClick={() => void ballot(false)}>Vote no</button>
     </div>}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
+    {vote.visibility === "named" && vote.status !== "open" && vote.status !== "held" && <NamedBallots key={vote.voteId} {...args} />}
     {vote.evidence.length > 0 && <ul className="fund-admin-list">{vote.evidence.map((file) =>
       <li key={file.id}><ClaimAttachment fundId={fundId} id={vote.claimId} file={file} /></li>)}</ul>}
     {manage && (vote.status === "open" || vote.status === "held") && <details><summary>Resolve this proposal</summary>
@@ -89,6 +92,7 @@ function ManageDecision({ fundId, id, claim, vote }: ClaimRef & { claim: Claim; 
   const start = useMutation(api.fundVotes.start);
   const retry = useMutation(api.fundVotes.retryReservation);
   const rules = useQuery(api.fundConstitution.rulesForDecisions, { fundId });
+  const visibility = useQuery(api.fundVotes.settings, { fundId });
   if (!limits || !["submitted", "voting", "paymentHold", "declined"].includes(claim.status)) return null;
   const propose = claim.status === "submitted" || claim.status === "paymentHold" || claim.status === "declined" || vote?.status === "held";
   return <SectionCard title="Eligibility and spending limits" bodyClassName="fund-card-body">
@@ -106,12 +110,14 @@ function ManageDecision({ fundId, id, claim, vote }: ClaimRef & { claim: Claim; 
     {claim.status === "paymentHold" && <FundForm label="Retry reservation" submit={() => retry({ fundId, id })}>
       <p>The original proposal and amount must still meet the current rules.</p>
     </FundForm>}
-    {propose && limits.maximum > 0 && <FundForm label={vote ? "Issue fresh vote" : "Open vote"} submit={(data) => start({
+    {propose && limits.maximum > 0 && visibility && <FundForm label={vote ? "Issue fresh vote" : "Open vote"} submit={(data) => start({
+      expectedVisibility: visibility,
       fundId, id, amountPence: amount(data), publicSummary: field(data, "summary"), exceptionReason: field(data, "exception") || undefined,
       reissueReason: field(data, "reissue") || undefined, loanPence: field(data, "loan") ? amount(data, "loan") : undefined,
       loanTerms: field(data, "terms") || undefined,
       loanPlan: field(data, "loan") ? { firstDueDay: field(data, "due"), installments: Number(field(data, "installments")) } : undefined,
     })}>
+      <p>This proposal will use {visibility === "named" ? "named voting. Voter names and choices become visible after it closes." : "anonymous voting."}</p>
       <FundField name="pounds" label="Proposed payout (£)" type="decimal" />
       <FundField name="summary" label="Short summary visible to fund members" maxLength={180} />
       <p>Leave out names, diagnoses, account numbers, and details members do not need.</p>
@@ -139,14 +145,29 @@ function LinkExpenses(args: ClaimRef) {
   </details>;
 }
 
-function VoteHistory(args: ClaimRef) {
-  const votes = usePaginatedQuery(api.fundVotes.history, args, { initialNumItems: 8 });
+function NamedBallots({ fundId, voteId }: FundRef & { voteId: Id<"fundVotes"> }) {
+  const [open, setOpen] = useState(false);
+  const ballots = useQuery(api.fundVotes.namedBallots, open ? { fundId, voteId } : "skip");
+  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>See named ballots</summary>
+    {open && (ballots === undefined ? <p role="status">Opening ballots…</p> : ballots?.length ? (
+      <ul className="fund-admin-list" role="list">
+        {ballots.map((ballot) => <li key={ballot.id}><span>{ballot.name} · <strong>{ballot.yes ? "Yes" : "No"}</strong></span></li>)}
+      </ul>
+    ) : <p>No named ballots to show.</p>)}
+  </details>;
+}
+
+function VoteHistory({ fundId, id, currentVoteId }: ClaimRef & { currentVoteId?: Id<"fundVotes"> }) {
+  const votes = usePaginatedQuery(api.fundVotes.history, { fundId, id }, { initialNumItems: 8 });
   if (!votes.results.length) return null;
   return <Card><details className="surface-body"><summary>Vote history</summary>
     <ul className="fund-admin-list">{votes.results.map((vote) => <li key={vote.id}>
       <strong>{formatConstitutionDate(vote.at)} · {voteLabels[vote.status]} · {pounds(vote.amountPence)}</strong>
       <p>Version {vote.version} · {vote.yes} yes, {vote.no} no · {vote.yesRequired} of {vote.voterCount} required</p>
       {vote.reason && <p>{vote.reason}</p>}
+      {vote.id !== currentVoteId && vote.visibility === "named" && vote.status !== "open" && vote.status !== "held" &&
+        <NamedBallots fundId={fundId} voteId={vote.id} />}
     </li>)}</ul>
     {votes.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => votes.loadMore(8)}>Earlier proposals</button>}
   </details></Card>;

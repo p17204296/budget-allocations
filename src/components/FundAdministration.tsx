@@ -1,6 +1,7 @@
 import { SectionCard } from "./ui";
-import { useAction, useMutation, usePaginatedQuery } from "convex/react";
+import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
+import { toast } from "sonner";
 import { useState, type FormEvent } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -43,6 +44,7 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
 
   return (
     <div className="fund-administration">
+      <VotingPrivacy fundId={fundId} />
       <SectionCard title="Invitations" id="fund-invitations-heading" bodyClassName="fund-card-body">
         <form className="fund-form" onSubmit={(event) => {
           event.preventDefault();
@@ -107,6 +109,27 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
       <FundAgreementList fundId={fundId} view="admin" />
     </div>
   );
+}
+
+function VotingPrivacy({ fundId }: { fundId: Id<"funds"> }) {
+  const visibility = useQuery(api.fundVotes.settings, { fundId });
+  const setVisibility = useMutation(api.fundVotes.setVisibility);
+  return <SectionCard title="Voting privacy" bodyClassName="fund-card-body">
+    <p>Choose how results are shared on future votes. Open and past votes keep the privacy setting they started with.</p>
+    {visibility ? <FundForm key={visibility} label="Save voting privacy" submit={async (data) => {
+      const selected = field(data, "visibility");
+      if (selected === "anonymous" || selected === "named") {
+        await setVisibility({ fundId, visibility: selected });
+        toast.success("Voting privacy saved.");
+      }
+    }}>
+      <label>New votes<select className="form-input" name="visibility" defaultValue={visibility}>
+        <option value="anonymous">Anonymous</option>
+        <option value="named">Show voter names</option>
+      </select></label>
+      <p>Anonymous votes show totals only. Named votes show each voter’s name and choice to active fund members after voting closes.</p>
+    </FundForm> : visibility === undefined && <p role="status">Loading voting privacy…</p>}
+  </SectionCard>;
 }
 
 function ReactivationControls({ fundId, membershipId, pending }: { fundId: Id<"funds">; membershipId: Id<"fundMemberships">; pending: boolean }) {

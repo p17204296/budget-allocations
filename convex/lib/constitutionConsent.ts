@@ -9,6 +9,12 @@ export function latestAcceptance(ctx: QueryCtx, fundId: Id<"funds">, userId: Id<
     .order("desc").first();
 }
 
+export async function fundMemberDisplayName(ctx: QueryCtx, fundId: Id<"funds">, userId: Id<"users">) {
+  const user = await ctx.db.get("users", userId);
+  if (!user || user.isAnonymous) return null;
+  return user.name?.trim() || (await latestAcceptance(ctx, fundId, userId))?.fullName.trim() || "Fund member";
+}
+
 export async function constitutionConsent(ctx: QueryCtx, fundId: Id<"funds">, userId: Id<"users">, now: number) {
   const [active, required, acceptance] = await Promise.all([
     currentConstitution(ctx, fundId, now),

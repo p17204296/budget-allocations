@@ -230,6 +230,10 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .dashboard-roles, .dashboard-roles ul { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .dashboard-roles ul { margin: 0; padding: 0; list-style: none; }
 .dashboard-roles li { padding: 2px 10px; border-radius: 999px; color: var(--ink); background: var(--mint-soft); font-size: 13px; font-weight: 600; }
+.fund-role-guide { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.fund-role-guide svg { width: 16px; height: 16px; }
+.fund-role-definitions { display: grid; gap: 12px; margin: 0; }
+.fund-role-definitions dt { font-weight: 700; }
 .page-heading-action .btn-primary { width: 100%; }
 .page-heading-actions { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 7px; }
 .page-heading-actions .btn-primary, .page-heading-actions .btn-secondary { min-width: 0; padding-inline: 13px; }

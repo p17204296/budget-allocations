@@ -3,7 +3,8 @@ import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { fundRole, membershipStatus, paginated } from "./fundValidators";
-import { getActiveFundMembership, getFundAdministrator, getFundMembership, getRegularUser, getRegularUserId, requireFundAdministrator } from "./lib/fundAccess";
+import { getActiveFundMembership, getCurrentFundMember, getFundAdministrator, getFundMembership, getRegularUser, getRegularUserId, requireFundAdministrator } from "./lib/fundAccess";
+import { fundMemberDisplayName } from "./lib/constitutionConsent";
 import { audit } from "./lib/fundLedger";
 import { writeWorkspaceSetting } from "./lib/workspaceSettings";
 import { internal } from "./_generated/api";
@@ -92,6 +93,22 @@ export const canManage = query({
   args: { fundId: v.id("funds") },
   returns: v.boolean(),
   handler: async (ctx, { fundId }) => Boolean(await getFundAdministrator(ctx, fundId)),
+});
+
+export const directory = query({
+  args: { fundId: v.id("funds"), paginationOpts: paginationOptsValidator },
+  returns: paginated(v.object({ id: v.id("fundMemberships"), name: v.string(), roles: v.array(fundRole), isCurrentUser: v.boolean() })),
+  handler: async (ctx, { fundId, paginationOpts }) => {
+    const viewer = await getCurrentFundMember(ctx, fundId);
+    if (!viewer) return { page: [], isDone: true, continueCursor: "" };
+    const result = await ctx.db.query("fundMemberships").withIndex("by_fund_status_roles", (q) =>
+      q.eq("fundId", fundId).eq("status", "active")).paginate(paginationOpts);
+    const members = await Promise.all(result.page.map(async (member) => {
+      const name = await fundMemberDisplayName(ctx, fundId, member.userId);
+      return name ? { id: member._id, name, roles: member.roles, isCurrentUser: viewer._id === member._id } : null;
+    }));
+    return { ...result, page: members.filter((member) => member !== null) };
+  },
 });
 
 export const list = query({

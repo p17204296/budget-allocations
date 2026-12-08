@@ -10,7 +10,7 @@ import { agreementDeliveryStatus } from "./agreementValidators";
 import { constitutionDraftFields } from "./constitutionValidators";
 import { constitutionRules } from "./constitutionRules";
 import { claimDetails, claimEvidenceType, claimMessageKind, claimStatus } from "./claimValidators";
-import { decisionLimits, loanPlan, payoutStatus, voteStatus } from "./fundDecisionValidators";
+import { ballotVisibility, decisionLimits, loanPlan, payoutStatus, voteStatus } from "./fundDecisionValidators";
 
 const applicationTables = {
   funds: defineTable({
@@ -18,6 +18,7 @@ const applicationTables = {
     shortName: v.string(),
     key: v.optional(v.string()),
     createdBy: v.optional(v.id("users")),
+    ballotVisibility: v.optional(ballotVisibility),
   }).index("by_key", ["key"]).index("by_creator", ["createdBy"]),
   fundMemberships: defineTable({
     fundId: v.id("funds"),
@@ -195,10 +196,12 @@ const applicationTables = {
     claimRevision: v.number(), voters: v.array(v.id("fundMemberships")), voterEvidence: v.array(v.id("fundClaimEvidence")),
     status: voteStatus, amountPence: v.number(), yesRequired: v.number(), yes: v.number(), no: v.number(), closesAt: v.number(),
     limits: decisionLimits, exceptionReason: v.optional(v.string()), holdReason: v.optional(v.string()),
+    ballotVisibility: v.optional(ballotVisibility),
     loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()), loanPlan: v.optional(loanPlan),
   }).index("by_claim", ["claimId"]).index("by_fund_and_status", ["fundId", "status"]),
   fundBallots: defineTable({
     fundId: v.id("funds"), voteId: v.id("fundVotes"), membershipId: v.id("fundMemberships"), userId: v.id("users"), yes: v.boolean(),
+    voterName: v.optional(v.string()),
   }).index("by_vote_and_member", ["voteId", "membershipId"]),
   fundPayouts: defineTable({
     fundId: v.id("funds"), claimId: v.id("fundClaims"), eventId: v.id("fundClaims"), claimantId: v.id("users"), voteId: v.id("fundVotes"),
