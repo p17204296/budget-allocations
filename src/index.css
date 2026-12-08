@@ -224,8 +224,12 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .page-stack { display: grid; gap: 16px; animation: reveal .38s ease-out both; }
 .page-heading { display: flex; flex-direction: column; align-items: stretch; gap: 16px; padding: 6px 2px 8px; }
 .page-heading h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(34px, 8vw, 52px); line-height: 1; letter-spacing: -.035em; font-weight: 500; }
-#fund-home-title { overflow-wrap: anywhere; }
 .page-heading-copy { max-width: 620px; margin-top: 10px; color: var(--ink-soft); font-size: 15px; line-height: 1.6; }
+.page-heading h1, .dashboard-greeting { overflow-wrap: anywhere; }
+.dashboard-greeting { margin: 0 0 6px; color: var(--ink); font-weight: 600; }
+.dashboard-roles, .dashboard-roles ul { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.dashboard-roles ul { margin: 0; padding: 0; list-style: none; }
+.dashboard-roles li { padding: 2px 10px; border-radius: 999px; color: var(--ink); background: var(--mint-soft); font-size: 13px; font-weight: 600; }
 .page-heading-action .btn-primary { width: 100%; }
 .page-heading-actions { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 7px; }
 .page-heading-actions .btn-primary, .page-heading-actions .btn-secondary { min-width: 0; padding-inline: 13px; }

@@ -22,6 +22,7 @@ import { FundContributions } from "./components/FundContributions";
 import { FundLedger } from "./components/FundLedger";
 import { FundAudit, FundLoans, FundOverview, FundReports } from "./components/FundOverview";
 import { WorkspaceLayout, type WorkspaceTab } from "./components/WorkspaceLayout";
+import type { DashboardAccount } from "./components/DashboardIdentity";
 
 import { NavigationGuardProvider, useNavigationGuard } from "./hooks/NavigationGuard";
 import { useWorkspaceLocation } from "./hooks/useWorkspaceLocation";
@@ -284,14 +285,14 @@ function AppShell() {
           <div className={`app-container${activeTab === "whatif" ? " planning-container" : ""}`}>
             <BudgetPlanner activeTab={activeTab} onTabChange={(tab) => {
               if (tab !== activeTab) void navigate(() => setActiveTab(tab));
-            }} isGuest={loggedInUser?.isAnonymous === true} onCreateFund={regular ? () => void navigateWorkspace(() => {
+            }} isGuest={loggedInUser?.isAnonymous === true} account={loggedInUser ?? undefined} onCreateFund={regular ? () => void navigateWorkspace(() => {
               focusDestination.current = true;
               openPath("/fund/new");
               window.scrollTo({ top: 0, behavior: "instant" });
             }) : undefined} />
           </div>
         ) : fundHome ? (
-          <FundHome key={fundHome.fundId} fund={fundHome}
+          <FundHome key={fundHome.fundId} fund={fundHome} account={loggedInUser ?? undefined}
             page={fundPage} resourceId={fundResource}
             onHome={() => chooseWorkspace({ kind: "fund", fundId: fundHome.fundId })}
             onOpenPage={(...args) => void navigateWorkspace(() => {
@@ -341,8 +342,9 @@ function FundHome(props: ComponentProps<typeof FundPage>) {
   </div>;
 }
 
-function FundPage({ fund, page, resourceId, onHome, onOpenPage }: {
+function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
   fund: Fund;
+  account?: DashboardAccount;
   page: string;
   resourceId?: string;
   onHome: () => void;
@@ -373,7 +375,7 @@ function FundPage({ fund, page, resourceId, onHome, onOpenPage }: {
       <FundAdministration fundId={fund.fundId} />
     </section>
   );
-  if (!page) return <FundOverview fundId={fund.fundId} name={fund.name} onClaim={(id) => onOpenPage("claims", id)} onPage={onOpenPage}
+  if (!page) return <FundOverview fundId={fund.fundId} name={fund.name} account={account} onClaim={(id) => onOpenPage("claims", id)} onPage={onOpenPage}
     onManage={canManage ? () => onOpenPage("manage") : undefined}
     onSetup={canManage ? () => onOpenPage("publish") : undefined} />;
   return (

@@ -58,6 +58,29 @@ describe("fund workspace access", () => {
     }
   });
 
+  it("returns the viewer's current roles for the selected fund only", async () => {
+    const { t, member, personal, guest, treasurer, administrator, fundId, otherFundId } = await setup();
+    expect(await member.query(api.fundDashboard.home, { fundId })).toMatchObject({ viewer: { roles: [] } });
+    expect(await treasurer.query(api.fundDashboard.home, { fundId })).toMatchObject({ viewer: { roles: ["treasurer"] } });
+    expect(await administrator.query(api.fundDashboard.home, { fundId })).toMatchObject({ viewer: { roles: ["administrator"] } });
+    expect(await personal.query(api.fundDashboard.home, { fundId: otherFundId })).toMatchObject({ viewer: { roles: [] } });
+    for (const account of [t, guest, personal]) {
+      expect(await account.query(api.fundDashboard.home, { fundId })).toBeNull();
+    }
+
+    const { page } = await administrator.query(api.fundMembership.list, { fundId, paginationOpts });
+    const membershipId = page.find((entry) => entry.roles.includes("treasurer"))?.id;
+    if (!membershipId) throw new Error("Expected an active treasurer.");
+    await administrator.mutation(api.fundMembership.change, {
+      fundId, membershipId, reason: "Add a second administrator", change: { kind: "roles", roles: ["administrator", "treasurer"] },
+    });
+    expect(await treasurer.query(api.fundDashboard.home, { fundId })).toMatchObject({
+      viewer: { roles: ["administrator", "treasurer"] },
+    });
+    await administrator.mutation(api.fundMembership.change, { fundId, membershipId, reason: "Revoke access", change: { kind: "suspend" } });
+    expect(await treasurer.query(api.fundDashboard.home, { fundId })).toBeNull();
+  });
+
   it.each(["suspended", "former"] as const)("revokes reads and writes when membership becomes %s", async (status) => {
     const { t, member, fundId, fundWorkspace, membership } = await setup();
     await member.mutation(api.workspaces.setOpeningWorkspace, { workspace: fundWorkspace });

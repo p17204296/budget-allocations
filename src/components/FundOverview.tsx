@@ -4,6 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
+import { dashboardGreeting, DashboardRoles, type DashboardAccount } from "./DashboardIdentity";
 import { claimStatusLabels } from "./FundDecisions";
 import { SummaryCard } from "./SummaryDashboard";
 import { Card, EmptyState, PageHeader, SectionCard } from "./ui";
@@ -11,8 +12,11 @@ import { amount, field, FundField, FundForm, pounds } from "./FundForm";
 
 type FundRef = { fundId: Id<"funds"> };
 type Report = NonNullable<FunctionReturnType<typeof api.fundReports.read>>;
+type FundRole = NonNullable<FunctionReturnType<typeof api.fundDashboard.home>>["viewer"]["roles"][number];
+const roleLabels = { administrator: "Fund administrator", treasurer: "Treasurer" } satisfies Record<FundRole, string>;
 
-export function FundOverview({ fundId, name, onClaim, onPage, onManage, onSetup }: FundRef & {
+export function FundOverview({ fundId, name, account, onClaim, onPage, onManage, onSetup }: FundRef & {
+  account?: DashboardAccount;
   onManage?: () => void;
   onSetup?: () => void;
   name: string; onClaim: (id: Id<"fundClaims">) => void;
@@ -20,6 +24,7 @@ export function FundOverview({ fundId, name, onClaim, onPage, onManage, onSetup 
 }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const home = useQuery(api.fundDashboard.home, { fundId, refreshKey });
+  const viewer = home?.viewer;
   const loanRules = useQuery(api.fundConstitution.rulesForDecisions, { fundId });
   const ownedLoans = usePaginatedQuery(api.fundLoans.list, { fundId }, { initialNumItems: 1 });
   useEffect(() => {
@@ -27,7 +32,10 @@ export function FundOverview({ fundId, name, onClaim, onPage, onManage, onSetup 
     return () => clearInterval(timer);
   }, []);
   return <section className="page-stack" aria-labelledby="fund-home-title">
-    <PageHeader id="fund-home-title" title={name} action={onManage &&
+    <PageHeader id="fund-home-title" title={name} description={<>
+      <p className="dashboard-greeting">{dashboardGreeting(account, viewer?.agreementName)}</p>
+      {viewer && <DashboardRoles roles={viewer.roles.length ? viewer.roles.map((role) => roleLabels[role]) : ["Fund member"]} />}
+    </>} action={onManage &&
       <button type="button" className="btn-secondary" onClick={onManage}>Manage fund</button>} />
     {onSetup && loanRules === null && <SectionCard title="Set up your fund" bodyClassName="fund-card-body">
       <p>Publish the fund’s constitution so your family can review and accept it when they join.</p>

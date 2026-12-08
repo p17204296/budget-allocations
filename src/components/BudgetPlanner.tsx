@@ -8,7 +8,8 @@ import { IncomeManager } from "./IncomeManager";
 import { SettingsPage } from "./SettingsPage";
 import { SummaryDashboard } from "./SummaryDashboard";
 import { AdminPage } from "./AdminPage";
-import { Icon, SectionCard } from "./ui";
+import { dashboardGreeting, DashboardRoles, type DashboardAccount } from "./DashboardIdentity";
+import { Icon, PageHeader, SectionCard } from "./ui";
 import { WorkspaceLayout, type WorkspaceTab } from "./WorkspaceLayout";
 import { getCurrencySymbol } from "../lib/currency";
 
@@ -29,10 +30,11 @@ type BudgetPlannerProps = {
   activeTab: TabId;
   onTabChange: (tab: TabId) => void;
   isGuest: boolean;
+  account?: DashboardAccount;
   onCreateFund?: () => void;
 };
 
-export function BudgetPlanner({ activeTab, onTabChange, isGuest, onCreateFund }: BudgetPlannerProps) {
+export function BudgetPlanner({ activeTab, onTabChange, isGuest, account, onCreateFund }: BudgetPlannerProps) {
   const accountsQuery = useQuery(api.budget.getAccounts);
   const budgetItemsQuery = useQuery(api.budget.getBudgetItems);
   const incomeQuery = useQuery(api.budget.getIncome);
@@ -144,9 +146,11 @@ export function BudgetPlanner({ activeTab, onTabChange, isGuest, onCreateFund }:
     <WorkspaceLayout tabs={tabs} activeTab={activeTab} label="Budget sections" onTabChange={onTabChange} contentKey={activeTab}>
         {isGuest ? <div className="guest-demo-banner"><span><Icon name="shield" /></span><div><strong>Your seven-day guest workspace</strong><p>Try every feature with your own figures. This temporary workspace is automatically deleted after seven days.</p></div></div> : null}
         {overLimitLabels.length > 0 ? <div className="guest-demo-banner"><span><Icon name="shield" /></span><div><strong>Older workspace over the record limit</strong><p>You have more than 200 {overLimitLabels.join(", ")}. Delete records you no longer need; hidden records will appear as space becomes available.</p></div></div> : null}
+        {activeTab === "overview" && !isGuest && <PageHeader title={dashboardGreeting(account)}
+          description={<DashboardRoles roles={isAdmin ? ["App administrator"] : ["Personal account"]} />} />}
         {activeTab === "overview" ? (
           <div className="overview-layout">
-            <SummaryDashboard totalIncome={totalIncome} totalEssentials={totalEssentials} totalSavings={totalSavings} totalOutgoings={totalOutgoings} netTotal={netTotal} currency={currency} />
+            <SummaryDashboard totalIncome={totalIncome} totalEssentials={totalEssentials} totalSavings={totalSavings} totalOutgoings={totalOutgoings} netTotal={netTotal} currency={currency} heading={isGuest ? "h1" : "h2"} />
             <div className="budget-groups">
               <SectionCard title="Essential expenses" subtitle="The monthly costs that keep life moving" accent="amber" value={`${symbol}${totalEssentials.toLocaleString()}`}>
                 <BudgetItemManager category="essentials" items={essentialItems} accounts={accounts} currency={currency} />

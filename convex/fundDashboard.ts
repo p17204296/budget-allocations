@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { claimCategory, claimStatus } from "./claimValidators";
 import { proposedFundRules } from "./constitutionRules";
-import { paginated } from "./fundValidators";
+import { fundRole, paginated } from "./fundValidators";
 import { getCurrentFundMember } from "./lib/fundAccess";
 import { constitutionConsent } from "./lib/constitutionConsent";
 import { contributionMonth, contributionProgram, includedForMonth } from "./lib/contributionSchedule";
@@ -19,6 +19,7 @@ const optionalMoney = v.union(v.number(), v.null());
 export const home = query({
   args: { ...fund, refreshKey: v.optional(v.number()) },
   returns: v.union(v.null(), v.object({
+    viewer: v.object({ roles: v.array(fundRole), agreementName: v.optional(v.string()) }),
     forecastPence: optionalMoney, cashPence: optionalMoney, reservedPence: v.number(), goalPence: v.number(),
     lastMatchedDay: v.optional(v.string()), bankCheckNeeded: v.boolean(), scheduledPence: v.number(), receivedPence: v.number(),
     month: v.string(), monthDuePence: v.number(), monthReceivedPence: v.number(), needsAgreement: v.boolean(),
@@ -57,6 +58,7 @@ export const home = query({
       if (!ballot && claim && !await voteBlock(ctx, claim, vote, now)) { actionable = vote.claimId; break; }
     }
     return {
+      viewer: { roles: member.roles, agreementName: consent.acceptance?.fullName },
       forecastPence: account ? account.openingPence + scheduledPence - account.payoutPence : null,
       cashPence: account?.balancePence ?? null, goalPence: rules.savingsGoalPence, reservedPence: account?.reservedPence ?? 0,
       lastMatchedDay: account?.lastMatchedDay, bankCheckNeeded: !account || needsBankCheck(account, rules.bankCheckDays ?? 30, now),
