@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getAdminUser, passwordResetEmailConfigured, requireAdmin } from "./lib/admin";
+import { feedbackPage } from "./feedbackValidators";
 
 const feedbackStatus = v.union(v.literal("new"), v.literal("reviewed"), v.literal("archived"));
 
@@ -23,15 +24,7 @@ export const listFeedback = query({
     createdAt: v.number(),
     type: v.union(v.literal("idea"), v.literal("problem"), v.literal("other")),
     message: v.string(),
-    page: v.union(
-      v.literal("overview"),
-      v.literal("whatif"),
-      v.literal("allocations"),
-      v.literal("accounts"),
-      v.literal("income"),
-      v.literal("settings"),
-      v.literal("admin"),
-    ),
+    page: feedbackPage,
     status: feedbackStatus,
     userEmail: v.union(v.string(), v.null()),
   })),

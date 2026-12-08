@@ -1,20 +1,13 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
+import { feedbackPage } from "./feedbackValidators";
 
 export const submit = mutation({
   args: {
     type: v.union(v.literal("idea"), v.literal("problem"), v.literal("other")),
     message: v.string(),
-    page: v.union(
-      v.literal("overview"),
-      v.literal("whatif"),
-      v.literal("allocations"),
-      v.literal("accounts"),
-      v.literal("income"),
-      v.literal("settings"),
-      v.literal("admin"),
-    ),
+    page: feedbackPage,
   },
   returns: v.id("feedback"),
   handler: async (ctx, args) => {

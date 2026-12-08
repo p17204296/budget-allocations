@@ -1,0 +1,62 @@
+import { ConvexError } from "convex/values";
+import type { Doc, Id } from "../_generated/dataModel";
+import type { QueryCtx } from "../_generated/server";
+import { proposedFundRules } from "../constitutionRules";
+import { contributionProgram } from "./contributionSchedule";
+import { getAccount, needsBankCheck } from "./fundLedger";
+import { calendarOffset, londonDay, londonMonth } from "./londonCalendar";
+import { currentConstitution } from "./publishConstitution";
+
+function shareOf(amount: number, percentage: number) {
+  return Math.floor(amount / 100) * percentage + Math.floor((amount % 100) * percentage / 100);
+}
+
+export function yesThreshold(count: number, amount: number, exception: boolean, rules: typeof proposedFundRules) {
+  if (exception || amount > rules.supermajorityThroughPence) return count;
+  return amount <= rules.majorityThroughPence ? Math.floor(count / 2) + 1 : Math.ceil(count * rules.supermajorityPercent / 100);
+}
+
+export async function evaluateClaim(ctx: QueryCtx, claim: Doc<"fundClaims">, now: number, ownReservation?: Id<"fundPayouts">) {
+  const { fundId, claimantId } = claim;
+  const [version, account, program, currentPayout] = await Promise.all([
+    currentConstitution(ctx, fundId, now), getAccount(ctx, fundId), contributionProgram(ctx, fundId),
+    ownReservation ? ctx.db.get("fundPayouts", ownReservation) : null,
+  ]);
+  if (!version) return null;
+  const rules = version.rules ?? proposedFundRules;
+  const eventId = claim.eventId ?? claim._id;
+  const paidFrom = calendarOffset(londonDay(now), -Math.min(rules.rollingMonths, 1200));
+  const [event, paid, reserved] = await Promise.all([
+    ctx.db.query("fundPayouts").withIndex("by_event", (q) => q.eq("eventId", eventId)).take(1025),
+    ctx.db.query("fundPayouts").withIndex("by_claimant_and_settled_day", (q) =>
+      q.eq("fundId", fundId).eq("claimantId", claimantId).gte("settledDay", paidFrom)).take(1025),
+    ctx.db.query("fundPayouts").withIndex("by_claimant_and_active", (q) =>
+      q.eq("fundId", fundId).eq("claimantId", claimantId).eq("active", true)).take(1025),
+  ]);
+  if ([event, paid, reserved].some((list) => list.length > 1024)) throw new ConvexError("The fund needs a treasurer to review the payout history before proceeding.");
+  const sum = (list: Doc<"fundPayouts">[]) => list.reduce((total, row) =>
+    total + (row._id !== ownReservation ? (row.state === "paid" ? row.actualPence ?? row.amountPence : row.amountPence) : 0), 0);
+  const keepOwn = currentPayout?.active && currentPayout.claimId === claim._id ? currentPayout.amountPence : 0;
+  const availableCash = Math.max(0, (account?.balancePence ?? 0) - (account?.reservedPence ?? 0) + keepOwn);
+  const tier = [...rules.tiers].reverse().find((item) => availableCash >= item.startsAtPence);
+  const minimumReserve = tier?.reservePence ?? 0;
+  const cashAboveReserve = Math.max(0, availableCash - minimumReserve);
+  const eventRemaining = Math.max(0, (tier?.capPence ?? 0) - sum(event.filter((row) => row.active || row.state === "paid")));
+  const memberRemaining = Math.max(0, rules.rollingCapPence - sum(paid) - sum(reserved));
+  const requested = claim.details.requestedPence ?? 0;
+  const costShare = shareOf(claim.details.totalPence ?? 0, rules.costSharePercent);
+  const category = claim.details.category;
+  const early = !program || londonMonth(now) < calendarOffset(program.firstMonth + "-01", Math.min(rules.waitingMonths, 1200)).slice(0, 7);
+  const exception = category === "jobLoss" || category === "urgentTravel" || category === "appliance" || category === "other" || early;
+  const reasons: string[] = [];
+  if (!category || category === "excluded") reasons.push("This expense category is excluded.");
+  if (early && (!program || !rules.allowEarlyException)) reasons.push("The initial saving period has not ended.");
+  if (!account || needsBankCheck(account, rules.bankCheckDays ?? 30, now)) reasons.push("Bank check needed.");
+  if (!reasons.length && Math.min(requested, costShare, eventRemaining, memberRemaining, cashAboveReserve) <= 0) reasons.push("There is no available payout within the fund limits.");
+  const limits = {
+    requested, costShare, eventRemaining, memberRemaining, availableCash, minimumReserve, cashAboveReserve,
+    maximum: reasons.length ? 0 : Math.min(requested, costShare, eventRemaining, memberRemaining, cashAboveReserve),
+    version: version.version, exception, reasons,
+  };
+  return { limits, version, rules, account };
+}

@@ -1,0 +1,32 @@
+import { v, type Infer } from "convex/values";
+
+export const claimCategory = v.union(
+  v.literal("repairs"), v.literal("medical"), v.literal("funeral"), v.literal("insurance"),
+  v.literal("jobLoss"), v.literal("urgentTravel"), v.literal("appliance"), v.literal("excluded"), v.literal("other"),
+);
+export const claimCategories = {
+  repairs: "Urgent car or home repair",
+  medical: "Medical or dental expense",
+  funeral: "Funeral costs",
+  insurance: "Insurance excess",
+  jobLoss: "Job loss",
+  urgentTravel: "Urgent travel",
+  appliance: "Essential appliance replacement",
+  excluded: "Holiday, party, servicing, fine, investment, routine bill or debt",
+  other: "Something else",
+} satisfies Record<Infer<typeof claimCategory>, string>;
+
+export const claimDetails = v.object({
+  category: v.optional(claimCategory), expenseDate: v.optional(v.string()), description: v.string(),
+  totalPence: v.optional(v.number()), requestedPence: v.optional(v.number()),
+});
+export const claimStatus = v.union(v.literal("draft"), v.literal("submitted"), v.literal("needsInformation"), v.literal("withdrawn"),
+  v.literal("voting"), v.literal("paymentHold"), v.literal("approved"), v.literal("paid"), v.literal("declined"));
+export const claimEvidenceType = v.union(v.literal("application/pdf"), v.literal("image/jpeg"), v.literal("image/png"));
+export const claimEvidencePurpose = v.optional(v.union(v.literal("voter"), v.literal("transfer")));
+export const claimMessageKind = v.union(v.literal("help"), v.literal("request"), v.literal("reply"));
+export const claimRef = { fundId: v.id("funds"), id: v.id("fundClaims") };
+export const claimEvidenceLimit = 5;
+
+export type ClaimDetails = Infer<typeof claimDetails>;
+export type ClaimEvidenceType = Infer<typeof claimEvidenceType>;
