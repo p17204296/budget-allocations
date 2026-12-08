@@ -118,7 +118,7 @@ export function WorkspaceSwitcher({ fund, funds, openingWorkspace, onChoose, onS
           setOpen(true);
         }}
       >
-        <Icon name={fund ? "people" : "overview"} />
+        <img src="/budget-allocations-logo.png" alt="" className="brand-logo" />
         <strong className={fund ? "workspace-trigger-full" : undefined}>{name}</strong>
         {fund && <strong className="workspace-trigger-short">{fund.shortName}</strong>}
         <Icon name="chevron" className="workspace-trigger-chevron" />

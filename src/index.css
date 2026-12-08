@@ -57,11 +57,12 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   border-radius: 12px;
   background: var(--surface);
 }
-.workspace-trigger strong { min-width: 0; font-size: 16px; line-height: 1.12; overflow-wrap: anywhere; }
+.workspace-trigger .brand-logo { flex: 0 0 auto; }
+.workspace-trigger strong { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 16px; line-height: 1.12; overflow-wrap: anywhere; }
 .workspace-trigger > svg { flex: 0 0 auto; width: 16px; height: 16px; }
 .workspace-trigger .workspace-trigger-chevron { width: 14px; height: 14px; transform: rotate(90deg); }
 .workspace-trigger .workspace-trigger-full { display: none; }
-.workspace-trigger .workspace-trigger-short { display: block; }
+.workspace-trigger .workspace-trigger-short { display: -webkit-box; }
 .workspace-trigger ~ .topbar-actions { flex: 0 0 auto; }
 
 .workspace-entry { width: min(100%, 520px); margin: clamp(18px, 6vh, 72px) auto 0; }
@@ -205,7 +206,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .workspace-preference input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); flex: 0 0 auto; }
 
 @media (min-width: 600px) {
-  .workspace-trigger .workspace-trigger-full { display: block; }
+  .workspace-trigger .workspace-trigger-full { display: -webkit-box; }
   .workspace-trigger .workspace-trigger-short { display: none; }
   .workspace-dialog { inset: 64px auto auto 28px; width: min(400px, calc(100vw - 56px)); max-height: calc(100dvh - 76px); border-radius: 16px; }
   .workspace-dialog::backdrop { background: transparent; }
