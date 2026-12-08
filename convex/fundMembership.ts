@@ -1,10 +1,11 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
-import type { Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { fundRole, membershipStatus, paginated } from "./fundValidators";
-import { getFundAdministrator, getFundMembership, getRegularUserId, requireFundAdministrator } from "./lib/fundAccess";
+import { getActiveFundMembership, getFundAdministrator, getFundMembership, getRegularUser, getRegularUserId, requireFundAdministrator } from "./lib/fundAccess";
 import { audit } from "./lib/fundLedger";
+import { writeWorkspaceSetting } from "./lib/workspaceSettings";
 import { internal } from "./_generated/api";
 
 function reasonText(value: string) {
@@ -12,6 +13,62 @@ function reasonText(value: string) {
   if (reason.length < 3 || reason.length > 300) throw new ConvexError("Enter an approval reference or reason of 3 to 300 characters.");
   return reason;
 }
+
+async function createWithAdministrator(
+  ctx: MutationCtx,
+  fund: Pick<Doc<"funds">, "name" | "shortName" | "key" | "createdBy">,
+  userId: Id<"users">,
+  reason: string,
+) {
+  const fundId = await ctx.db.insert("funds", fund);
+  const at = Date.now();
+  const after = { status: "active", roles: ["administrator"] } as const;
+  const membershipId = await ctx.db.insert("fundMemberships", {
+    fundId, userId, status: after.status, roles: [...after.roles], changedAt: at,
+  });
+  await ctx.db.insert("fundMembershipEvents", {
+    fundId, membershipId, actorId: fund.createdBy, at, reason, after: { ...after, roles: [...after.roles] },
+  });
+  return fundId;
+}
+
+function fundCreatedBy(ctx: QueryCtx, userId: Id<"users">) {
+  return ctx.db.query("funds").withIndex("by_creator", (q) => q.eq("createdBy", userId)).unique();
+}
+
+export const creationStatus = query({
+  args: {},
+  returns: v.union(v.null(),
+    v.object({ kind: v.literal("available") }),
+    v.object({ kind: v.literal("created"), fundId: v.union(v.id("funds"), v.null()) })),
+  handler: async (ctx) => {
+    const user = await getRegularUser(ctx);
+    if (!user?.email) return null;
+    const fund = await fundCreatedBy(ctx, user._id);
+    if (!fund) return { kind: "available" } as const;
+    const membership = await getActiveFundMembership(ctx, user._id, fund._id);
+    return { kind: "created", fundId: membership ? fund._id : null } as const;
+  },
+});
+
+export const create = mutation({
+  args: { name: v.string() },
+  returns: v.id("funds"),
+  handler: async (ctx, args) => {
+    const user = await getRegularUser(ctx);
+    if (!user?.email) throw new ConvexError("Sign in with a regular account to create a fund.");
+    const name = args.name.trim();
+    if (!name || name.length > 48 || /[\u0000-\u001f\u007f]/u.test(name)) {
+      throw new ConvexError("Enter a fund name between 1 and 48 characters on one line.");
+    }
+    if (await fundCreatedBy(ctx, user._id)) throw new ConvexError("You’ve already created a family support fund.");
+
+    const fundId = await createWithAdministrator(ctx, { name, shortName: name, createdBy: user._id }, user._id, "Created in Budget Allocations");
+    await audit(ctx, fundId, user._id, "fundCreated", fundId);
+    await writeWorkspaceSetting(ctx, user._id, "lastWorkspace", { kind: "fund", fundId });
+    return fundId;
+  },
+});
 
 export const bootstrap = internalMutation({
   args: { key: v.string(), name: v.string(), shortName: v.string(), userId: v.id("users"), approvalReference: v.string() },
@@ -27,14 +84,7 @@ export const bootstrap = internalMutation({
     if (!user?.email || user.isAnonymous) throw new ConvexError("Select an existing regular account with an email address.");
     const existing = await ctx.db.query("funds").withIndex("by_key", (q) => q.eq("key", key)).unique();
     if (existing) throw new ConvexError("This fund has already been set up.");
-    const fundId = await ctx.db.insert("funds", { key, name, shortName });
-    const at = Date.now();
-    const after = { status: "active", roles: ["administrator"] } as const;
-    const membershipId = await ctx.db.insert("fundMemberships", {
-      fundId, userId, status: after.status, roles: [...after.roles], changedAt: at,
-    });
-    await ctx.db.insert("fundMembershipEvents", { fundId, membershipId, at, reason, after: { ...after, roles: [...after.roles] } });
-    return fundId;
+    return await createWithAdministrator(ctx, { key, name, shortName }, userId, reason);
   },
 });
 

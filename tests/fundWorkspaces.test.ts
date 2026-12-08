@@ -10,9 +10,9 @@ const paginationOpts = { cursor: null, numItems: 16 };
 async function setup() {
   const t = convexTest({ schema, modules, transactionLimits: true });
   const fixture = await t.run(async (ctx) => {
-    const member = await ctx.db.insert("users", {});
-    const personal = await ctx.db.insert("users", {});
-    const guest = await ctx.db.insert("users", { isAnonymous: true });
+    const member = await ctx.db.insert("users", { email: "member@example.test" });
+    const personal = await ctx.db.insert("users", { email: "other-member@example.test" });
+    const guest = await ctx.db.insert("users", { email: "guest@example.test", isAnonymous: true });
     const treasurer = await ctx.db.insert("users", {});
     const administrator = await ctx.db.insert("users", {});
     const fundId = await ctx.db.insert("funds", { name: "Family Mutual Support Fund", shortName: "Family Support Fund" });
@@ -71,6 +71,52 @@ describe("fund workspace access", () => {
     await expect(member.mutation(api.workspaces.recordOpenedWorkspace, { workspace: fundWorkspace })).rejects.toThrow();
     await expect(member.mutation(api.workspaces.setOpeningWorkspace, { workspace: fundWorkspace })).rejects.toThrow();
     expect(getOpeningWorkspace(page, settings)).toEqual(budgetWorkspace);
+  });
+});
+
+describe("creating a family fund", () => {
+  it("opens the new fund as its first administrator and keeps the creator's pinned preference", async () => {
+    const { t, member, personal, guest, fundId } = await setup();
+    const args = { name: "  Saturday Family Fund  " };
+    for (const account of [t, guest]) {
+      expect(await account.query(api.fundMembership.creationStatus)).toBeNull();
+      await expect(account.mutation(api.fundMembership.create, args)).rejects.toThrow(/regular account/);
+    }
+    await expect(member.mutation(api.fundMembership.create, { name: "  " })).rejects.toThrow(/fund name/);
+    expect(await member.query(api.fundMembership.creationStatus)).toEqual({ kind: "available" });
+    await member.mutation(api.workspaces.setOpeningWorkspace, { workspace: budgetWorkspace });
+
+    const createdId = await member.mutation(api.fundMembership.create, args);
+
+    expect(await member.query(api.fundMembership.creationStatus)).toEqual({ kind: "created", fundId: createdId });
+    expect(await member.query(api.workspaces.getFundHome, { fundId: createdId })).toMatchObject({ name: "Saturday Family Fund" });
+    const { page } = await member.query(api.fundMembership.list, { fundId: createdId, paginationOpts });
+    expect(page).toEqual([expect.objectContaining({ status: "active", roles: ["administrator"], isCurrentUser: true })]);
+    expect(await member.query(api.fundMembership.canManage, { fundId })).toBe(false);
+    expect(await personal.query(api.workspaces.getFundHome, { fundId: createdId })).toBeNull();
+    expect(await personal.query(api.fundMembership.creationStatus)).toEqual({ kind: "available" });
+    expect(await member.query(api.workspaces.getOpeningSettings)).toEqual({
+      openingWorkspace: budgetWorkspace, lastWorkspace: { kind: "fund", fundId: createdId },
+    });
+    const { page: audit } = await member.query(api.fundDashboard.audit, { fundId: createdId, paginationOpts });
+    expect(audit).toEqual([expect.objectContaining({ action: "fundCreated", resource: createdId })]);
+  });
+
+  it("enforces the limit across simultaneous requests and keeps other memberships available", async () => {
+    const { member, fundId } = await setup();
+
+    const results = await Promise.allSettled([
+      member.mutation(api.fundMembership.create, { name: "First fund" }),
+      member.mutation(api.fundMembership.create, { name: "Second fund" }),
+    ]);
+    const successful = results.filter((result) => result.status === "fulfilled");
+    expect(successful).toHaveLength(1);
+    const [created] = successful;
+    if (!created) throw new Error("Expected one successfully created fund.");
+    await expect(member.mutation(api.fundMembership.create, { name: "Third fund" })).rejects.toThrow(/already created/);
+    const { page } = await member.query(api.workspaces.listFunds, { paginationOpts });
+    expect(page.map((fund) => fund.fundId)).toEqual(expect.arrayContaining([fundId, created.value]));
+    expect(page).toHaveLength(2);
   });
 });
 

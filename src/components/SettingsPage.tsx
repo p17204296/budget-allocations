@@ -12,7 +12,7 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-export function SettingsPage({ isGuest }: { isGuest: boolean }) {
+export function SettingsPage({ isGuest, onCreateFund }: { isGuest: boolean; onCreateFund?: () => void }) {
   const settings = useQuery(api.settings.getUserSettings);
   const user = useQuery(api.auth.loggedInUser);
   const updateCurrency = useMutation(api.settings.updateCurrency);
@@ -59,6 +59,10 @@ export function SettingsPage({ isGuest }: { isGuest: boolean }) {
   return (
     <div className="page-stack settings-page">
       <PageHeader eyebrow="Make it yours" title="Settings" description="Choose how your budget is displayed and keep your account details up to date." />
+      {onCreateFund && <Card className="settings-card">
+        <div className="settings-intro"><span><Icon name="people" /></span><div><h2>Family Support Fund</h2><p>Set up a separate workspace for your family’s shared savings.</p></div></div>
+        <div className="settings-body"><button type="button" className="btn-primary" onClick={onCreateFund}>Set up a family fund</button></div>
+      </Card>}
       <Card className="settings-card"><div className="settings-intro"><span><Icon name="currency" /></span><div><h2>Display currency</h2><p>Used for every amount across your budget.</p></div></div><div className="settings-body"><div className="currency-grid">{CURRENCIES.map((currency) => <button type="button" key={currency.code} onClick={() => setSelectedCurrency(currency.code)} className={activeCurrency === currency.code ? "active" : ""} aria-pressed={activeCurrency === currency.code}><strong>{currency.symbol}</strong><span><b>{currency.code}</b><small>{currency.name}</small></span></button>)}</div>{selectedCurrency && selectedCurrency !== settings?.currency ? <div className="form-actions"><button type="button" className="btn-primary" onClick={() => void saveCurrency()} disabled={currencySaving}>{currencySaving ? "Saving…" : "Save currency"}</button><button type="button" className="btn-secondary" onClick={() => setSelectedCurrency(null)}>Cancel</button></div> : null}</div></Card>
       {!isGuest ? <div className="settings-grid">
         <Card className="settings-card"><div className="settings-intro"><span><Icon name="mail" /></span><div><h2>Email address</h2><p>{user?.email ? `Currently ${user.email}` : "Update your sign-in email."}</p></div></div><SaveForm saveTitle="Email address" saveLabel="Update email" saving={emailSaving} className="settings-body settings-form" onSubmit={saveEmail}><label><span>New email address</span><input type="email" className="form-input" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="you@example.com" required /></label><button type="submit" className="btn-primary" disabled={emailSaving || !newEmail}>{emailSaving ? "Updating…" : "Update email"}</button></SaveForm></Card>

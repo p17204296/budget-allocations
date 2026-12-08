@@ -17,7 +17,8 @@ const applicationTables = {
     name: v.string(),
     shortName: v.string(),
     key: v.optional(v.string()),
-  }).index("by_key", ["key"]),
+    createdBy: v.optional(v.id("users")),
+  }).index("by_key", ["key"]).index("by_creator", ["createdBy"]),
   fundMemberships: defineTable({
     fundId: v.id("funds"),
     userId: v.id("users"),

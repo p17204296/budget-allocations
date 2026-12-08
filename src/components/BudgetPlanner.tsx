@@ -29,9 +29,10 @@ type BudgetPlannerProps = {
   activeTab: TabId;
   onTabChange: (tab: TabId) => void;
   isGuest: boolean;
+  onCreateFund?: () => void;
 };
 
-export function BudgetPlanner({ activeTab, onTabChange, isGuest }: BudgetPlannerProps) {
+export function BudgetPlanner({ activeTab, onTabChange, isGuest, onCreateFund }: BudgetPlannerProps) {
   const accountsQuery = useQuery(api.budget.getAccounts);
   const budgetItemsQuery = useQuery(api.budget.getBudgetItems);
   const incomeQuery = useQuery(api.budget.getIncome);
@@ -160,7 +161,7 @@ export function BudgetPlanner({ activeTab, onTabChange, isGuest }: BudgetPlanner
         {activeTab === "accounts" ? <AccountManager currency={currency} /> : null}
         {activeTab === "income" ? <IncomeManager income={income} currency={currency} /> : null}
         {activeTab === "whatif" ? <PlanningWorkspace /> : null}
-        {activeTab === "settings" ? <SettingsPage isGuest={isGuest} /> : null}
+        {activeTab === "settings" ? <SettingsPage isGuest={isGuest} onCreateFund={onCreateFund} /> : null}
         {activeTab === "admin" && adminAccess?.isAdmin ? <AdminPage passwordResetEnabled={adminAccess.passwordResetEnabled} /> : null}
     </WorkspaceLayout>
   );

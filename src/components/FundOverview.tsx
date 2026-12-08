@@ -12,8 +12,9 @@ import { amount, field, FundField, FundForm, pounds } from "./FundForm";
 type FundRef = { fundId: Id<"funds"> };
 type Report = NonNullable<FunctionReturnType<typeof api.fundReports.read>>;
 
-export function FundOverview({ fundId, name, onClaim, onPage, onManage }: FundRef & {
+export function FundOverview({ fundId, name, onClaim, onPage, onManage, onSetup }: FundRef & {
   onManage?: () => void;
+  onSetup?: () => void;
   name: string; onClaim: (id: Id<"fundClaims">) => void;
   onPage: (page: "review" | "contributions" | "reports" | "ledger" | "audit" | "loans") => void;
 }) {
@@ -28,6 +29,10 @@ export function FundOverview({ fundId, name, onClaim, onPage, onManage }: FundRe
   return <section className="page-stack" aria-labelledby="fund-home-title">
     <PageHeader id="fund-home-title" title={name} action={onManage &&
       <button type="button" className="btn-secondary" onClick={onManage}>Manage fund</button>} />
+    {onSetup && loanRules === null && <SectionCard title="Set up your fund" bodyClassName="fund-card-body">
+      <p>Publish the fund’s constitution so your family can review and accept it when they join.</p>
+      <button type="button" className="btn-primary" onClick={onSetup}>Manage constitution</button>
+    </SectionCard>}
     {home === undefined ? <div className="planner-skeleton" role="status" aria-label="Opening fund balances"><div /><div /></div> : home && (
       <div className="overview-layout">
         <SummaryCard icon="wallet" title="Fund balances" label="Recorded cash"

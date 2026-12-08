@@ -12,6 +12,7 @@ import { FeedbackDialog } from "./components/FeedbackDialog";
 import { ConfirmDialog, EmptyState, Icon, PageHeader } from "./components/ui";
 import { WorkspaceChooser, WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { FundInvitation } from "./components/FundInvitation";
+import { CreateFund } from "./components/CreateFund";
 import { FundAdministration } from "./components/FundAdministration";
 import { ConstitutionNotice, MemberConstitution, MemberConstitutionReview, MemberReactivation } from "./components/FundConstitution";
 import { ConstitutionEditor } from "./components/ConstitutionEditor";
@@ -109,6 +110,7 @@ function AppShell() {
   const [, segment, requestedFundId, ...fundSubpage] = pathname.split("/");
   const isFundPath = segment === "fund";
   const isInvitePath = isFundPath && requestedFundId === "invite" && !fundSubpage.some(Boolean);
+  const isCreatePath = isFundPath && requestedFundId === "new" && !fundSubpage.some(Boolean);
   const invitation = useFundInviteToken(isInvitePath);
   const [subpage, resourcePart, ...rest] = fundSubpage;
   const fundResource = (subpage === "constitution" || subpage === "claims" || subpage === "reports") && resourcePart && !rest.some(Boolean) ? resourcePart : undefined;
@@ -116,7 +118,7 @@ function AppShell() {
   const membershipsReady = listStatus === "Exhausted";
   const hasFunds = funds.length > 0;
   const fundId = requestedFundId || funds[0]?.fundId;
-  const listedFund = isFundPath && !isInvitePath && membershipsReady && funds.find((fund) => fund.fundId === fundId);
+  const listedFund = isFundPath && !isInvitePath && !isCreatePath && membershipsReady && funds.find((fund) => fund.fundId === fundId);
   const fundHome = useQuery(api.workspaces.getFundHome, regular && listedFund ? { fundId: listedFund.fundId } : "skip");
   const ordinaryHome = pathname === "/";
   const routeFromAnotherAccount = !ordinaryHome && !isInvitePath && routeAccount.current !== null &&
@@ -263,6 +265,16 @@ function AppShell() {
           <FundInvitation key={invitation.token ?? ""} token={invitation.token} regular={regular}
             onBudget={() => chooseWorkspace(budgetWorkspace)}
             onFund={(fundId) => chooseWorkspace({ kind: "fund", fundId })} />
+        ) : isCreatePath ? (
+          <CreateFund regular={regular} onBack={() => void navigateWorkspace(() => {
+            setActiveTab(regular ? "settings" : "overview");
+            focusDestination.current = true;
+            openPath(workspacePath(budgetWorkspace));
+          })} onCreated={(fundId) => {
+            focusDestination.current = true;
+            openPath(workspacePath({ kind: "fund", fundId }), true);
+            window.scrollTo({ top: 0, behavior: "instant" });
+          }} onOpen={(fundId) => chooseWorkspace({ kind: "fund", fundId })} />
         ) : isFundPath && fundPage === "reactivate" && requestedFundId ? (
           <MemberReactivation requestedFundId={requestedFundId} onFund={(fundId) => chooseWorkspace({ kind: "fund", fundId })}
             onBack={() => chooseWorkspace(budgetWorkspace)} />
@@ -272,7 +284,11 @@ function AppShell() {
           <div className={`app-container${activeTab === "whatif" ? " planning-container" : ""}`}>
             <BudgetPlanner activeTab={activeTab} onTabChange={(tab) => {
               if (tab !== activeTab) void navigate(() => setActiveTab(tab));
-            }} isGuest={loggedInUser?.isAnonymous === true} />
+            }} isGuest={loggedInUser?.isAnonymous === true} onCreateFund={regular ? () => void navigateWorkspace(() => {
+              focusDestination.current = true;
+              openPath("/fund/new");
+              window.scrollTo({ top: 0, behavior: "instant" });
+            }) : undefined} />
           </div>
         ) : fundHome ? (
           <FundHome key={fundHome.fundId} fund={fundHome}
@@ -358,7 +374,8 @@ function FundPage({ fund, page, resourceId, onHome, onOpenPage }: {
     </section>
   );
   if (!page) return <FundOverview fundId={fund.fundId} name={fund.name} onClaim={(id) => onOpenPage("claims", id)} onPage={onOpenPage}
-    onManage={canManage ? () => onOpenPage("manage") : undefined} />;
+    onManage={canManage ? () => onOpenPage("manage") : undefined}
+    onSetup={canManage ? () => onOpenPage("publish") : undefined} />;
   return (
     <section className="page-stack" aria-labelledby="fund-home-title">
       <PageHeader id="fund-home-title" title={fund.name} />
