@@ -1,31 +1,46 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import * as React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App";
 
-const { account, recordOpenedWorkspace } = vi.hoisted(() => ({
+const { account, recordOpenedWorkspace, saveDraft, sendMessage } = vi.hoisted(() => ({
   account: { id: "test-member" },
   recordOpenedWorkspace: vi.fn(),
+  saveDraft: vi.fn(),
+  sendMessage: vi.fn(),
 }));
+
+const fund = { fundId: "test-fund", name: "Example Fund", shortName: "Example Fund" };
 
 vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
-  usePaginatedQuery: () => ({
-    results: [{ fundId: "test-fund", name: "Example Fund", shortName: "Example Fund" }],
+  useAction: () => vi.fn(),
+  usePaginatedQuery: (ref: FunctionReference<"query">) => ({
+    results: getFunctionName(ref) === "workspaces:listFunds" ? [fund] : [],
     status: "Exhausted",
     loadMore: () => undefined,
   }),
-  useQuery: (ref: FunctionReference<"query">) => {
+  useQuery: (ref: FunctionReference<"query">, args?: unknown) => {
+    if (args === "skip") return undefined;
     switch (getFunctionName(ref)) {
       case "auth:loggedInUser": return { _id: account.id, isAnonymous: false };
       case "workspaces:getOpeningSettings": return { openingWorkspace: null, lastWorkspace: null };
+      case "workspaces:getFundHome": return fund;
+      case "fundClaims:read": return {
+        id: "test-claim", owner: true, status: "needsInformation", revision: 1, evidence: [],
+        details: { category: "repairs", description: "Original expense" }, evidenceMaxMb: 4,
+      };
       default: return undefined;
     }
   },
   useMutation: (ref: FunctionReference<"mutation">) => {
-    if (getFunctionName(ref) === "workspaces:recordOpenedWorkspace") return recordOpenedWorkspace;
-    return { withOptimisticUpdate: () => vi.fn().mockResolvedValue(null) };
+    switch (getFunctionName(ref)) {
+      case "workspaces:recordOpenedWorkspace": return recordOpenedWorkspace;
+      case "fundClaims:saveDraft": return saveDraft;
+      case "fundClaims:sendMessage": return sendMessage;
+      default: return { withOptimisticUpdate: () => vi.fn().mockResolvedValue(null) };
+    }
   },
 }));
 
@@ -36,6 +51,8 @@ vi.mock("../src/components/FeedbackDialog", () => ({ FeedbackDialog: () => null 
 beforeEach(() => {
   account.id = "test-member";
   recordOpenedWorkspace.mockReset().mockResolvedValue(null);
+  saveDraft.mockReset().mockResolvedValue(null);
+  sendMessage.mockReset().mockResolvedValue(null);
   vi.stubGlobal("React", React);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
 });
@@ -61,6 +78,8 @@ it("does not record the previous account's route when another tab changes the si
   const { rerender } = render(<App />);
 
   expect(screen.getByRole("heading", { name: "Personal budget" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Budget Allocations, switch workspace" }).querySelector("img")?.getAttribute("src"))
+    .toBe("/budget-allocations-logo.png");
   expect(recordOpenedWorkspace).toHaveBeenCalledExactlyOnceWith({ workspace: { kind: "budget" } });
 
   recordOpenedWorkspace.mockClear();
@@ -70,4 +89,31 @@ it("does not record the previous account's route when another tab changes the si
   expect(screen.getByRole("heading", { name: "Choose a workspace" })).toBeDefined();
   expect(window.location.pathname).toBe("/");
   expect(recordOpenedWorkspace).not.toHaveBeenCalled();
+});
+
+it("keeps the budget logo on the fund and requires saving expense edits before replying", async () => {
+  window.history.replaceState(null, "", "/fund/test-fund/claims/test-claim");
+  render(<App />);
+
+  expect(screen.getByRole("button", { name: "Example Fund, switch workspace" }).querySelector("img")?.getAttribute("src"))
+    .toBe("/budget-allocations-logo.png");
+  fireEvent.change(screen.getByRole("textbox", { name: "Brief explanation" }), { target: { value: "Updated expense" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Here are the details." } });
+  const reply = screen.getByRole("button", { name: "Send reply" });
+  expect(reply.hasAttribute("disabled")).toBe(true);
+  const replyForm = reply.closest("form");
+  if (!replyForm) throw new Error("Expected the reply form to be present.");
+  fireEvent.submit(replyForm);
+  expect(sendMessage).not.toHaveBeenCalled();
+
+  const draftForm = screen.getByRole("textbox", { name: "Brief explanation" }).closest("form");
+  if (!draftForm) throw new Error("Expected the expense form to be present.");
+  fireEvent.submit(draftForm);
+  await waitFor(() => expect(reply.hasAttribute("disabled")).toBe(false));
+  expect(saveDraft).toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ description: "Updated expense" }) }));
+
+  fireEvent.click(reply);
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+    fundId: "test-fund", id: "test-claim", kind: "reply", text: "Here are the details.",
+  }));
 });

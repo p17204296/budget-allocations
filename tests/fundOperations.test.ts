@@ -257,6 +257,43 @@ describe("fund voting and payouts", () => {
     expect((await admin.query(api.fundLedger.entries, { fundId, paginationOpts: page })).page.filter((item) => item.kind === "payout")).toHaveLength(1);
   });
 
+  it("uses net payouts after linked debits and refunds in both eligibility limits", async () => {
+    const { admin, second, owner, fundId, check, newClaim, openVote } = await setup();
+    await check();
+    const { ref: root } = await newClaim();
+    const vote = await openVote(root);
+    await admin.mutation(api.fundVotes.cast, { ...vote, yes: true });
+    await second.mutation(api.fundVotes.cast, { ...vote, yes: true });
+    const payout = await admin.query(api.fundPayouts.detail, root);
+    if (!payout) throw new Error("Expected a payout.");
+
+    const action = { fundId, payoutId: payout.id };
+    await admin.mutation(api.fundPayouts.prepare, { ...action, payee: "Synthetic payee" });
+    await second.mutation(api.fundPayouts.authorise, action);
+    const proofId = await admin.action(api.fundClaimFiles.upload, { ...root, filename: "correction-transfer.pdf", bytes, purpose: "transfer" });
+    const day = "2027-04-10";
+    await admin.mutation(api.fundPayouts.recordTransfer, { ...action, day, reference: "original transfer", amountPence: 8000, proofId });
+    const payoutEntryId = await second.mutation(api.fundPayouts.confirm, action);
+
+    const { ref: followUp } = await newClaim();
+    await admin.mutation(api.fundVotes.linkEvent, { ...followUp, rootId: root.id, reason: "Related repair" });
+    const limits = () => admin.query(api.fundVotes.review, followUp);
+    expect(await limits()).toMatchObject({ eventRemaining: 7000, memberRemaining: 142000 });
+
+    const debit = { fundId, entryId: payoutEntryId, day, cashPence: -1000, reason: "Additional debit", reference: "correction debit" };
+    await expect(owner.mutation(api.fundLedger.adjust, debit)).rejects.toThrow(/treasurer/i);
+    const debitId = await admin.mutation(api.fundLedger.adjust, debit);
+    expect(await limits()).toMatchObject({ eventRemaining: 6000, memberRemaining: 141000 });
+
+    await admin.mutation(api.fundLedger.adjust, {
+      fundId, entryId: debitId, day, cashPence: 4000, reason: "Partial refund", reference: "correction refund",
+    });
+    expect(await limits()).toMatchObject({ eventRemaining: 10000, memberRemaining: 145000 });
+    expect(await admin.query(api.fundPayouts.detail, root)).toMatchObject({ actualPence: 8000 });
+    const { page: entries } = await admin.query(api.fundLedger.entries, { fundId, paginationOpts: page });
+    expect(entries).toContainEqual(expect.objectContaining({ id: payoutEntryId, kind: "payout", cashPence: -8000 }));
+  });
+
   it("restores access only via approved account-bound agreement and leaves prior roles removed", async () => {
     const { admin, second, outsider, fundId, members } = await setup();
     await admin.mutation(api.fundMembership.change, { fundId, membershipId: members.second, reason: "Synthetic suspension", change: { kind: "suspend" } });

@@ -7,6 +7,9 @@ import { getAccount, needsBankCheck } from "./fundLedger";
 import { calendarOffset, londonDay, londonMonth } from "./londonCalendar";
 import { currentConstitution } from "./publishConstitution";
 
+const historyLimit = 1024;
+const historyLimitError = "The fund needs a treasurer to review the payout history before proceeding.";
+
 function shareOf(amount: number, percentage: number) {
   return Math.floor(amount / 100) * percentage + Math.floor((amount % 100) * percentage / 100);
 }
@@ -14,6 +17,21 @@ function shareOf(amount: number, percentage: number) {
 export function yesThreshold(count: number, amount: number, exception: boolean, rules: typeof proposedFundRules) {
   if (exception || amount > rules.supermajorityThroughPence) return count;
   return amount <= rules.majorityThroughPence ? Math.floor(count / 2) + 1 : Math.ceil(count * rules.supermajorityPercent / 100);
+}
+
+async function netPaidAmounts(ctx: QueryCtx, payouts: Doc<"fundPayouts">[]) {
+  const settled = new Map(payouts.filter((row) => row.state === "paid").map((row) => [row._id, row]));
+  let correctionCount = 0;
+  return new Map(await Promise.all(Array.from(settled.values(), async (row) => {
+    let net = row.actualPence ?? row.amountPence;
+    const corrections = ctx.db.query("fundLedgerEntries").withIndex("by_payout_and_kind", (q) =>
+      q.eq("payoutId", row._id).eq("kind", "payoutCorrection"));
+    for await (const correction of corrections) {
+      if (++correctionCount > historyLimit) throw new ConvexError(historyLimitError);
+      net -= correction.cashPence;
+    }
+    return [row._id, Math.max(0, net)] as const;
+  })));
 }
 
 export async function evaluateClaim(ctx: QueryCtx, claim: Doc<"fundClaims">, now: number, ownReservation?: Id<"fundPayouts">) {
@@ -27,21 +45,23 @@ export async function evaluateClaim(ctx: QueryCtx, claim: Doc<"fundClaims">, now
   const eventId = claim.eventId ?? claim._id;
   const paidFrom = calendarOffset(londonDay(now), -Math.min(rules.rollingMonths, 1200));
   const [event, paid, reserved] = await Promise.all([
-    ctx.db.query("fundPayouts").withIndex("by_event", (q) => q.eq("eventId", eventId)).take(1025),
+    ctx.db.query("fundPayouts").withIndex("by_event", (q) => q.eq("eventId", eventId)).take(historyLimit + 1),
     ctx.db.query("fundPayouts").withIndex("by_claimant_and_settled_day", (q) =>
-      q.eq("fundId", fundId).eq("claimantId", claimantId).gte("settledDay", paidFrom)).take(1025),
+      q.eq("fundId", fundId).eq("claimantId", claimantId).gte("settledDay", paidFrom)).take(historyLimit + 1),
     ctx.db.query("fundPayouts").withIndex("by_claimant_and_active", (q) =>
-      q.eq("fundId", fundId).eq("claimantId", claimantId).eq("active", true)).take(1025),
+      q.eq("fundId", fundId).eq("claimantId", claimantId).eq("active", true)).take(historyLimit + 1),
   ]);
-  if ([event, paid, reserved].some((list) => list.length > 1024)) throw new ConvexError("The fund needs a treasurer to review the payout history before proceeding.");
+  if ([event, paid, reserved].some((list) => list.length > historyLimit)) throw new ConvexError(historyLimitError);
+  const eventPayouts = event.filter((row) => row.active || row.state === "paid");
+  const netPaid = await netPaidAmounts(ctx, [...eventPayouts, ...paid].filter((row) => row._id !== ownReservation));
   const sum = (list: Doc<"fundPayouts">[]) => list.reduce((total, row) =>
-    total + (row._id !== ownReservation ? (row.state === "paid" ? row.actualPence ?? row.amountPence : row.amountPence) : 0), 0);
+    total + (row._id === ownReservation ? 0 : netPaid.get(row._id) ?? row.amountPence), 0);
   const keepOwn = currentPayout?.active && currentPayout.claimId === claim._id ? currentPayout.amountPence : 0;
   const availableCash = Math.max(0, (account?.balancePence ?? 0) - (account?.reservedPence ?? 0) + keepOwn);
   const tier = [...rules.tiers].reverse().find((item) => availableCash >= item.startsAtPence);
   const minimumReserve = tier?.reservePence ?? 0;
   const cashAboveReserve = Math.max(0, availableCash - minimumReserve);
-  const eventRemaining = Math.max(0, (tier?.capPence ?? 0) - sum(event.filter((row) => row.active || row.state === "paid")));
+  const eventRemaining = Math.max(0, (tier?.capPence ?? 0) - sum(eventPayouts));
   const memberRemaining = Math.max(0, rules.rollingCapPence - sum(paid) - sum(reserved));
   const requested = claim.details.requestedPence ?? 0;
   const costShare = shareOf(claim.details.totalPence ?? 0, rules.costSharePercent);

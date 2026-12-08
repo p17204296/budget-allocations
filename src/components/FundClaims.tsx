@@ -120,15 +120,16 @@ function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; cl
   const withdraw = useMutation(api.fundClaims.withdraw);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawError, setWithdrawError] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
   const editing = claim.owner && (claim.status === "draft" || claim.status === "needsInformation");
   return (
     <>
       <p role="status">{statusLabel[claim.status]}</p>
       {claim.claimant && <p>Claim from {claim.claimant}</p>}
-      {editing ? <ClaimDraft claim={claim} fundId={fundId} /> : <ClaimSummary details={claim.details} />}
+      {editing ? <ClaimDraft claim={claim} fundId={fundId} locked={claim.status === "needsInformation" && sendingMessage} /> : <ClaimSummary details={claim.details} />}
       <ClaimEvidence claim={claim} fundId={fundId} />
       {editing && claim.status === "draft" && <SubmitClaim claim={claim} fundId={fundId} onReviewRules={onReviewRules} />}
-      <ClaimMessages claim={claim} fundId={fundId} />
+      <ClaimMessages claim={claim} fundId={fundId} busy={sendingMessage} onBusyChange={setSendingMessage} />
       {claim.owner && !["withdrawn", "declined", "paid"].includes(claim.status) && (
         <button className="btn-secondary" type="button" onClick={() => setConfirmWithdraw(true)}>Withdraw claim</button>
       )}
@@ -152,7 +153,7 @@ function amountPence(value: FormDataEntryValue | null) {
   return amount;
 }
 
-function ClaimDraft({ claim, fundId }: { claim: Claim; fundId: Id<"funds"> }) {
+function ClaimDraft({ claim, fundId, locked }: { claim: Claim; fundId: Id<"funds">; locked: boolean }) {
   const save = useMutation(api.fundClaims.saveDraft);
   const [initial, setInitial] = useState({ revision: claim.revision, details: claim.details });
   const [busy, setBusy] = useState(false);
@@ -185,7 +186,7 @@ function ClaimDraft({ claim, fundId }: { claim: Claim; fundId: Id<"funds"> }) {
   const { details } = initial;
   return (
     <SectionCard title="Expense details">
-      <SaveForm key={initial.revision} className="fund-form" saveTitle="Claim draft" saveLabel="Save draft" saving={busy}
+      <SaveForm key={initial.revision} className="fund-form" saveTitle="Claim draft" saveLabel="Save draft" saving={busy} inert={locked}
         onSubmit={(event) => { event.preventDefault(); void saveDetails(event.currentTarget); }}>
         <p>Urgent repairs, medical or dental expenses, funeral costs and insurance excess are usually eligible. Job loss, urgent travel and essential appliances are considered case by case.</p>
         <p>Holidays, parties, routine servicing, fines, business investments, ordinary bills and debt repayments are excluded.</p>
@@ -346,11 +347,12 @@ function EvidenceImage({ load }: { load: () => Promise<{ filename: string; mimeT
 
 const messageLabel = { help: "Help requested", request: "Information requested", reply: "Reply" };
 
-function ClaimMessages({ fundId, claim }: { fundId: Id<"funds">; claim: Claim }) {
+function ClaimMessages({ fundId, claim, busy, onBusyChange }: { fundId: Id<"funds">; claim: Claim; busy: boolean; onBusyChange: (busy: boolean) => void }) {
   const { results, status, loadMore } = usePaginatedQuery(api.fundClaims.messages, { fundId, id: claim.id }, { initialNumItems: 8 });
   const send = useMutation(api.fundClaims.sendMessage);
-  const [busy, setBusy] = useState(false);
+  const pendingEdits = useManualFormPending();
   const [error, setError] = useState("");
+  const needsSave = claim.owner && claim.status === "needsInformation" && pendingEdits;
   const privateDraft = claim.status === "draft" && !claim.sharedWithTreasurers;
   const action = claim.owner && privateDraft ? { kind: "help", label: "Ask a treasurer for help" } as const
     : !claim.owner && claim.status === "submitted" ? { kind: "request", label: "Request more information" } as const
@@ -363,18 +365,20 @@ function ClaimMessages({ fundId, claim }: { fundId: Id<"funds">; claim: Claim })
       {action && (
         <form className="fund-form" onSubmit={(event) => {
           event.preventDefault();
+          if (busy || needsSave) return;
           const form = event.currentTarget;
           const text = new FormData(form).get("message");
           if (typeof text !== "string") return;
           setError("");
-          setBusy(true);
+          onBusyChange(true);
           void send({ fundId, id: claim.id, kind: action.kind, text }).then(() => form.reset()).catch((reason: unknown) => {
             setError(errorMessage(reason, "Couldn’t send the message. Try again."));
-          }).finally(() => setBusy(false));
+          }).finally(() => onBusyChange(false));
         }}>
           {privateDraft && <p>Asking for help shares this draft and its evidence with active treasurers.</p>}
+          {needsSave && <p>Save your expense changes before sending your reply.</p>}
           <label>{action.kind === "request" ? "What information is needed?" : "Message"}<textarea className="form-input" name="message" maxLength={1500} required /></label>
-          <button type="submit" className="btn-secondary" disabled={busy}>{busy ? "Sending…" : action.label}</button>
+          <button type="submit" className="btn-secondary" disabled={busy || needsSave}>{busy ? "Sending…" : action.label}</button>
         </form>
       )}
       {error && <p role="alert">{error}</p>}
