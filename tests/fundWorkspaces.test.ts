@@ -2,6 +2,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 import { api } from "../convex/_generated/api";
 import schema from "../convex/schema";
+import { dashboardGreeting } from "../src/components/DashboardIdentity";
 import { budgetWorkspace, getOpeningWorkspace } from "../src/lib/workspaces";
 
 const modules = import.meta.glob("../convex/**/*.ts");
@@ -42,6 +43,13 @@ async function setup() {
 }
 
 describe("fund workspace access", () => {
+  it("uses a plain greeting for accounts without a display name", () => {
+    const account = { email: "member@example.test", name: undefined };
+    expect(dashboardGreeting(account)).toBe("Welcome");
+    expect(dashboardGreeting({ name: "   " })).toBe("Welcome");
+    expect(dashboardGreeting({ name: "  Maya Demo  " })).toBe("Welcome, Maya Demo");
+  });
+
   it("lets account holders manage only their own display name", async () => {
     const { t, member, personal, guest, fundId } = await setup();
     expect(await member.query(api.auth.loggedInUser, {})).not.toHaveProperty("name");

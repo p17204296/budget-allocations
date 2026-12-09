@@ -44,7 +44,7 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
   }, [pendingVotes, vote]);
   return <section className="page-stack" aria-labelledby="fund-home-title">
     <PageHeader id="fund-home-title" title={name} description={<>
-      <p className="dashboard-greeting">{dashboardGreeting(account, viewer?.agreementName)}</p>
+      <p className="dashboard-greeting">{dashboardGreeting(account)}</p>
       {viewer && <FundRoleLabels roles={viewer.roles} />}
       <button type="button" className="fund-role-guide" title="Learn what each fund role can do and see who holds it" onClick={onRoles}>
         <Icon name="people" />Roles and members

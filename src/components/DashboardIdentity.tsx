@@ -1,9 +1,9 @@
 import type { Doc } from "../../convex/_generated/dataModel";
 
-export type DashboardAccount = Pick<Doc<"users">, "name" | "email">;
+export type DashboardAccount = Pick<Doc<"users">, "name">;
 
-export function dashboardGreeting(account: DashboardAccount | undefined, agreementName?: string) {
-  const name = account?.name?.trim() || agreementName?.trim() || account?.email?.split("@")[0];
+export function dashboardGreeting(account: DashboardAccount | undefined) {
+  const name = account?.name?.trim();
   return name ? `Welcome, ${name}` : "Welcome";
 }
 
