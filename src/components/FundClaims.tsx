@@ -12,7 +12,7 @@ import { useMemberConstitutionStatus } from "./FundConstitution";
 import { ConfirmDialog, PageHeader, SectionCard } from "./ui";
 import { claimStatusLabels as statusLabel, FundDecision, TreasurerLimitPreview } from "./FundDecisions";
 import { FundClaimGuidance } from "./FundClaimGuidance";
-import { pounds } from "./FundForm";
+import { FundForm, pounds } from "./FundForm";
 
 type Claim = NonNullable<FunctionReturnType<typeof api.fundClaims.read>>;
 type ClaimRef = { fundId: Id<"funds">; id: Id<"fundClaims"> };
@@ -31,15 +31,15 @@ export function FundClaims({ fundId, claimId, onList, onOpen, onReviewRules }: {
   return (
     <section className="page-stack fund-claims" aria-labelledby="fund-claims-heading">
       <PageHeader id="fund-claims-heading" title={claimId ? claim?.status === "draft" && claim.owner ? "Prepare your claim" : "Claim details" : "Claims"}
-        description={!claimId && "Request help with an expense, follow a claim, or review a proposal for the fund."}
+        description={claim ? <ClaimRequester {...claim} /> : !claimId && "Request help with an expense, follow a claim, or review a proposal for the fund."}
         action={claimId ? <button className="btn-secondary" type="button" onClick={onList}>Back to claims</button>
           : <StartClaimButton fundId={fundId} onOpen={onOpen} />} />
       {!claimId ? <ClaimLists fundId={fundId} onOpen={onOpen} /> : claim === undefined ? <p role="status">Opening claim…</p>
         : claim === null ? <SharedClaim fundId={fundId} claimId={claimId} />
         : <>
-          {claim.status === "voting" && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
+          {(claim.status === "voting" || claim.status === "approved") && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
           <ClaimDetail key={claim.id} fundId={fundId} claim={claim} onReviewRules={onReviewRules} />
-          {claim.status !== "voting" && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
+          {claim.status !== "voting" && claim.status !== "approved" && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
         </>}
     </section>
   );
@@ -70,9 +70,16 @@ function ClaimLists({ fundId, onOpen }: { fundId: Id<"funds">; onOpen: (id: Id<"
   const view = scope === "review" && !canReview ? "mine" : scope ?? (canReview ? "review" : "mine");
   const scopes = canReview ? (["review", "mine", "shared"] as const) : (["mine", "shared"] as const);
   const names = { mine: "My claims", review: "Treasurer review", shared: "Shared with the fund" };
+  const filters: { value: ClaimStage; label: string }[] = [
+    { value: "active", label: "Active" },
+    { value: "awaitingPayment", label: "Awaiting payment" },
+    { value: "approved", label: "Approved" },
+    { value: "closed", label: "Declined or withdrawn" },
+    { value: "all", label: "All" },
+  ];
   const guidance = {
     mine: "Follow your request from draft to payment. A treasurer checks the details before members receive a proposal.",
-    review: "Check the evidence and constitution limits, then put an eligible amount to members for a vote.",
+    review: "Check the evidence and limits in the fund rules, then put an eligible amount to members for a vote.",
     shared: "See proposals shared with members, cast any vote you’re eligible for, and look up past decisions.",
   };
   return <>
@@ -83,8 +90,8 @@ function ClaimLists({ fundId, onOpen }: { fundId: Id<"funds">; onOpen: (id: Id<"
       </div>
       <p>{guidance[view]}</p>
       <div className="fund-filter-row" role="group" aria-label="Claim status">
-        {([["active", "Active"], ["approved", "Approved"], ["closed", "Declined or withdrawn"], ["all", "All"]] as const)
-          .map(([value, label]) => <button key={value} type="button" aria-pressed={stage === value} onClick={() => setStage(value)}>{label}</button>)}
+        {filters.map(({ value, label }) => <button key={value} type="button" aria-pressed={stage === value}
+          onClick={() => setStage(value)}>{label}</button>)}
       </div>
     </div>
     {view === "shared" ? <SharedClaimList fundId={fundId} stage={stage} onOpen={onOpen} />
@@ -107,6 +114,7 @@ function SharedClaimList({ fundId, stage, onOpen }: ClaimListProps) {
   const { results, status, loadMore } = usePaginatedQuery(api.fundDashboard.claims, { fundId, stage }, { initialNumItems: 12 });
   return <ClaimResults count={results.length} status={status} loadMore={loadMore} stage={stage}>
     {results.map((item) => <ClaimRow key={item.id} status={item.status} title={item.summary}
+      owner={item.owner} claimant={item.claimant}
       amount={item.paidPence ?? item.approvedPence ?? item.requestedPence}
       amountLabel={item.paidPence !== undefined ? "Paid" : item.approvedPence !== undefined ? "Approved" : "Requested"}
       description={item.category && claimCategories[item.category]} onOpen={() => onOpen(item.id)}
@@ -119,8 +127,10 @@ function SharedClaim({ fundId, claimId }: { fundId: Id<"funds">; claimId: string
   if (claim === undefined) return <p role="status">Opening claim…</p>;
   if (!claim) return <p>Claim unavailable.</p>;
   return <>
-    <p>{statusLabel[claim.status]}{claim.paidPence === undefined ? "" : ` · ${money.format(claim.paidPence / 100)} on ${claim.day}`}</p>
-    <p>{claim.summary}</p>
+    <SectionCard title={claim.summary} bodyClassName="fund-card-body">
+      <ClaimRequester {...claim} />
+      <p>{statusLabel[claim.status]}{claim.paidPence === undefined ? "" : ` · ${money.format(claim.paidPence / 100)} on ${claim.day}`}</p>
+    </SectionCard>
     <FundDecision fundId={fundId} claimId={claimId} sharedId={claim.id} />
   </>;
 }
@@ -129,6 +139,7 @@ function ClaimList({ fundId, stage, view, onOpen }: ClaimListProps & { view: "mi
   const { results, status, loadMore } = usePaginatedQuery(api.fundClaims.list, { fundId, view, stage }, { initialNumItems: 12 });
   return <ClaimResults count={results.length} status={status} loadMore={loadMore} stage={stage}>
     {results.map((claim) => <ClaimRow key={claim.id} status={claim.status}
+      owner={claim.owner} claimant={claim.claimant}
       title={claim.category ? claimCategories[claim.category] : "Expense details to complete"}
       description={claim.preview && `${claim.preview}${claim.preview.length === 120 ? "…" : ""}`}
       amount={claim.requestedPence} amountLabel="Requested" onOpen={() => onOpen(claim.id)}
@@ -143,7 +154,7 @@ function ClaimResults({ count, status, loadMore, stage, children }: {
   useEffect(() => {
     if (!count && status === "CanLoadMore") loadMore(12);
   }, [count, status, loadMore]);
-  const labels = { active: "Active claims", approved: "Approved claims", closed: "Declined or withdrawn claims", all: "All claims" };
+  const labels = { active: "Active claims", awaitingPayment: "Claims awaiting payment", approved: "Approved claims", closed: "Declined or withdrawn claims", all: "All claims" };
   return <section className="fund-claim-results" aria-label={labels[stage]}>
     {count ? <ul className="fund-claim-rows" role="list">{children}</ul>
       : status === "Exhausted" ? <p>No {labels[stage].toLowerCase().replace(/^all /, "")} to show.</p>
@@ -152,14 +163,19 @@ function ClaimResults({ count, status, loadMore, stage, children }: {
   </section>;
 }
 
-function ClaimRow({ status, title, description, amount, amountLabel, action, onOpen, statusText }: {
+export function ClaimRequester({ owner, claimant }: { owner: boolean; claimant?: string }) {
+  return <p className="fund-claim-requester" data-owner={owner}>{owner ? "Your claim" : claimant ? `Requested by ${claimant}` : "Requester’s name is private"}</p>;
+}
+
+function ClaimRow({ status, title, description, amount, amountLabel, action, onOpen, statusText, owner, claimant }: {
   status: Claim["status"]; title: string; description?: string; amount?: number; amountLabel: string;
-  action: string; onOpen: () => void; statusText?: string;
+  action: string; onOpen: () => void; statusText?: string; owner: boolean; claimant?: string;
 }) {
   return <li className="fund-claim-row" data-status={status}>
     <div className="fund-claim-row-detail">
       <span className="fund-status-pill" data-status={status}>{statusText ?? statusLabel[status]}</span>
       <h3>{title}</h3>
+      <ClaimRequester owner={owner} claimant={claimant} />
       {description && <p>{description}</p>}
     </div>
     {amount !== undefined && <div className="fund-claim-row-amount"><span>{amountLabel}</span><strong>{pounds(amount)}</strong></div>}
@@ -170,6 +186,7 @@ function ClaimRow({ status, title, description, amount, amountLabel, action, onO
 function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; claim: Claim; onReviewRules: () => void }) {
   const ref = { fundId, id: claim.id };
   const withdraw = useMutation(api.fundClaims.withdraw);
+  const setNameSharing = useMutation(api.fundClaims.setNameSharing);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawError, setWithdrawError] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
@@ -178,7 +195,6 @@ function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; cl
     <>
       <div className="fund-claim-context">
         <span className="fund-status-pill" data-status={claim.status} role="status">{statusLabel[claim.status]}</span>
-        {claim.claimant && <p>Claim from {claim.claimant}</p>}
         {editing && <p>{claim.status === "draft" ? "Check what the fund could cover, add evidence, then send your request to the treasurers."
           : "Update the details requested by your treasurer, save, then reply to send the claim back for review."}</p>}
       </div>
@@ -187,6 +203,13 @@ function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; cl
       <ClaimEvidence claim={claim} fundId={fundId} />
       {editing && claim.status === "draft" && <SubmitClaim claim={claim} fundId={fundId} onReviewRules={onReviewRules} />}
       <ClaimMessages claim={claim} fundId={fundId} busy={sendingMessage} onBusyChange={setSendingMessage} />
+      {claim.owner && claim.submittedAt && <details className="fund-inline-guide">
+        <summary>Who can see my name?</summary>
+        <p>{claim.shareRequesterName ? "Active members can see your name alongside any proposal shared for this claim."
+          : "Your name is visible to treasurers. You can share it with members who can see the proposal."}</p>
+        <FundForm label={claim.shareRequesterName ? "Hide my name from members" : "Share my name with members"}
+          submit={() => setNameSharing({ ...ref, shareRequesterName: !claim.shareRequesterName })} />
+      </details>}
       {claim.owner && !["withdrawn", "declined", "paid"].includes(claim.status) && (
         <button className="btn-secondary" type="button" onClick={() => setConfirmWithdraw(true)}>Withdraw claim</button>
       )}
@@ -287,7 +310,7 @@ function ClaimDraft({ claim, fundId, locked }: { claim: Claim; fundId: Id<"funds
     <SectionCard title="Check your request" bodyClassName="fund-card-body">
       {!category || costPence === undefined ? <p>Choose an expense category and enter the total cost to see what you can request and how it would affect the fund.</p>
         : deferredCostPence !== costPence || limits === undefined ? <p role="status">Checking the current limits…</p>
-        : limits === null ? <p>The fund needs a current constitution before it can estimate support.</p>
+        : limits === null ? <p>The fund needs current rules before the app can estimate support.</p>
         : <FundClaimGuidance limits={limits} requested={requestedPence} draft
           onUseMaximum={locked || busy ? undefined : () => setRequest((limits.maximum / 100).toFixed(2))} />}
       {request && requestedPence === undefined && <p>Enter your request in pounds and pence.</p>}
@@ -328,17 +351,18 @@ function SubmitClaim({ claim, fundId, onReviewRules }: { claim: Claim; fundId: I
     <SectionCard title="Submit for review" subtitle="Step 3 of 3" bodyClassName="fund-card-body fund-form">
       {!detailsReady && <p>Complete and save the expense details. The amount requested must be within the total expense.</p>}
       {!evidenceReady && <p>Add an estimate, invoice or receipt in Supporting evidence.</p>}
-      <p>Only you and active treasurers can open the description and evidence at this stage. Remove account numbers and any personal information the treasurers don’t need.</p>
-      {consent?.needsAgreement && <button type="button" className="btn-secondary" onClick={onReviewRules}>Review and agree to the constitution</button>}
-      {consent && !consent.activeId && <p>The fund must publish a constitution before you can submit a claim.</p>}
+      <p>You and the treasurers can open the full description and evidence. If a proposal is shared for a vote, active fund members will see your name and a short summary. Assigned voters can see any copies the treasurer prepares for them.</p>
+      <p>Remove account numbers and any personal information the treasurer doesn’t need.</p>
+      {consent?.needsAgreement && <button type="button" className="btn-secondary" onClick={onReviewRules}>Review and agree to the fund rules</button>}
+      {consent && !consent.activeId && <p>The fund must publish its rules before you can submit a claim.</p>}
       {dirty && <p>Save your changes before submitting.</p>}
       <label className="claim-checkbox"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-        I’ve reviewed my evidence and understand who can see it.</label>
+        I’ve reviewed what I’m sharing and who can see it.</label>
       <button type="button" className="btn-primary" disabled={!consent?.activeId || consent.needsAgreement || !detailsReady || !evidenceReady || !confirmed || dirty || busy}
         onClick={() => {
           setBusy(true);
           setError("");
-          void submit({ id: claim.id, fundId, revision: claim.revision, confirmedSharing: confirmed }).catch((reason: unknown) => {
+          void submit({ id: claim.id, fundId, revision: claim.revision, confirmedSharing: confirmed, shareRequesterName: true }).catch((reason: unknown) => {
             setError(errorMessage(reason, "Couldn’t submit your claim. Try again."));
           }).finally(() => setBusy(false));
         }}>{busy ? "Submitting…" : "Submit claim"}</button>

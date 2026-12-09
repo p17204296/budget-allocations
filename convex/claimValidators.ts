@@ -31,11 +31,12 @@ export const claimEvidenceLimit = 5;
 export type ClaimDetails = Infer<typeof claimDetails>;
 export type ClaimEvidenceType = Infer<typeof claimEvidenceType>;
 
-export const claimStage = v.union(v.literal("active"), v.literal("approved"), v.literal("closed"), v.literal("all"));
+export const claimStage = v.union(v.literal("active"), v.literal("awaitingPayment"), v.literal("approved"), v.literal("closed"), v.literal("all"));
 export type ClaimStage = Infer<typeof claimStage>;
 
 export function matchesClaimStage(status: Infer<typeof claimStatus>, stage: ClaimStage = "all") {
   if (stage === "all") return true;
+  if (stage === "awaitingPayment") return status === "approved";
   if (stage === "approved") return status === "approved" || status === "paid";
   if (stage === "closed") return status === "declined" || status === "withdrawn";
   return status !== "paid" && status !== "declined" && status !== "withdrawn";

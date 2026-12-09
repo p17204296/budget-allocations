@@ -81,12 +81,12 @@ function DraftFields({ initial, busy, onSave }: {
   const [tiers, setTiers] = useState(initial.rules.tiers.length);
   return (
     <SectionCard title="Draft version">
-      <SaveForm className="fund-form" saveTitle="Constitution draft" saveLabel="Save draft" saving={busy} inert={busy}
+      <SaveForm className="fund-form" saveTitle="Draft fund rules" saveLabel="Save draft" saving={busy} inert={busy}
         onSubmit={(event) => { event.preventDefault(); onSave(event.currentTarget, tiers); }}>
         <label>Plain-English summary
           <textarea className="form-input" name="summary" rows={3} maxLength={4000} defaultValue={initial.summary} />
         </label>
-        <label>Constitution text
+        <label>Full rules (constitution)
           <textarea className="form-input" name="constitution" rows={9} maxLength={60_000} defaultValue={initial.text} />
         </label>
         <label>What changed
@@ -111,7 +111,7 @@ function DraftFields({ initial, busy, onSave }: {
         </label>
         <fieldset className="constitution-rule-inputs">
           <legend>Rules used by the app</legend>
-          <p>Review every value. The published constitution will include these rules.</p>
+          <p>Review every value. These figures will be included in the published fund rules.</p>
           <div className="constitution-rule-grid">
             {moneyFields.map(({ key, label }) => <MoneyInput key={key} name={key} label={label} pence={initial.rules[key]} />)}
             {numberFields.map(({ key, label, min, max }) => (
@@ -160,10 +160,10 @@ export function ConstitutionEditor({ fundId, onBack }: { fundId: Id<"funds">; on
   const editor = useQuery(api.fundConstitutionAdmin.editor, { fundId });
   return (
     <section className="page-stack" aria-labelledby="constitution-editor-heading">
-      <PageHeader id="constitution-editor-heading" title="Manage constitution" action={<button type="button" className="btn-secondary" onClick={onBack}>Back to fund management</button>} />
-      {editor === undefined ? <p role="status">Loading the constitution editor…</p> : editor
+      <PageHeader id="constitution-editor-heading" title="Manage fund rules" action={<button type="button" className="btn-secondary" onClick={onBack}>Back to fund management</button>} />
+      {editor === undefined ? <p role="status">Loading the fund rules editor…</p> : editor
         ? <DraftEditor fundId={fundId} editor={editor} />
-        : <p>The constitution editor is unavailable.</p>}
+        : <p>The fund rules editor is unavailable.</p>}
     </section>
   );
 }
@@ -213,7 +213,7 @@ function DraftEditor({ fundId, editor }: { fundId: Id<"funds">; editor: Editor }
       setSaved(null);
       setFormId((value) => value + 1);
       form.reset();
-      setNotice(`Constitution published. Effective ${formatConstitutionDate(published.effectiveAt)}.`);
+      setNotice(`Fund rules published. Effective ${formatConstitutionDate(published.effectiveAt)}.`);
     } catch (err) {
       setError(message(err));
     } finally {
@@ -251,7 +251,7 @@ function DraftEditor({ fundId, editor }: { fundId: Id<"funds">; editor: Editor }
             </label>
             {hasUnsavedDraft && <p>Save your changes to publish this draft.</p>}
             <button type="submit" className="btn-primary" disabled={hasUnsavedDraft || saving || publishing}>
-              {publishing ? "Publishing…" : "Publish constitution"}
+              {publishing ? "Publishing…" : "Publish fund rules"}
             </button>
           </form>
         </SectionCard>

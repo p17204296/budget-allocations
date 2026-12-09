@@ -14,6 +14,7 @@ const empty = { page: [], continueCursor: "", isDone: true };
 export const list = query({
   args: { ...fund, paginationOpts: paginationOptsValidator, refreshDay: v.optional(v.string()) },
   returns: paginated(v.object({ id: v.id("fundLoans"), terms: v.string(), principalPence: v.number(),
+    supportPence: v.number(),
     outstandingPence: v.number(), borrower: v.string(), canRecord: v.boolean(), installments: v.array(v.object({
       day: v.string(), amountPence: v.number(), remainingPence: v.number(), status: v.string(),
     })) })),
@@ -25,7 +26,8 @@ export const list = query({
       ctx.db.query("fundLoans").withIndex("by_fund_and_borrower", (q) => q.eq("fundId", fundId).eq("borrowerId", member.userId));
     const page = await selection.order("desc").paginate(paginationOpts);
     return { ...page, page: await Promise.all(page.page.map(async (loan) => {
-      const borrower = await ctx.db.get("users", loan.borrowerId);
+      const [borrower, payout] = await Promise.all([ctx.db.get("users", loan.borrowerId), ctx.db.get("fundPayouts", loan.payoutId)]);
+      const supportPence = payout?.fundId === fundId && payout.state === "paid" ? payout.actualPence ?? payout.amountPence : loan.principalPence;
       const count = loan.plan ? Math.min(loan.principalPence, loan.plan.installments) : 0;
       let applied = loan.principalPence - loan.outstandingPence;
       const today = londonDay(Date.now());
@@ -37,7 +39,7 @@ export const list = query({
         const remainingPence = amountPence - covered;
         return { day, amountPence, remainingPence, status: remainingPence === 0 ? "Covered" : day < today ? "Late" : covered ? "Part covered" : "Scheduled" };
       }) : [];
-      return { id: loan._id, terms: loan.terms, principalPence: loan.principalPence, outstandingPence: loan.outstandingPence,
+      return { id: loan._id, terms: loan.terms, principalPence: loan.principalPence, outstandingPence: loan.outstandingPence, supportPence,
         borrower: borrower?.name || borrower?.email || "Fund member", canRecord: treasurer && member.userId !== loan.borrowerId, installments };
     })) };
   },

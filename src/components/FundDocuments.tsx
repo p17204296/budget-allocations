@@ -25,9 +25,10 @@ const deliveryLabel = {
   reviewNeeded: "Delivery needs review",
 } satisfies Record<NonNullable<Agreement["delivery"]>["status"], string>;
 
-export function FundDocuments({ fundId, onConstitution, onVersion }: {
+export function FundDocuments({ fundId, onConstitution, onReviewRules, onVersion }: {
   fundId: Id<"funds">;
   onConstitution: () => void;
+  onReviewRules: () => void;
   onVersion: (id: Id<"constitutionVersions">) => void;
 }) {
   const current = useMemberConstitutionStatus(fundId);
@@ -36,29 +37,36 @@ export function FundDocuments({ fundId, onConstitution, onVersion }: {
   }, { initialNumItems: 12 });
   return (
     <section className="page-stack" aria-labelledby="fund-documents-heading">
-      <PageHeader id="fund-documents-heading" title="Documents" />
+      <PageHeader id="fund-documents-heading" title="Documents" description="Find the fund rules, family files and copies of what you’ve agreed to." />
       <div className="fund-document-list">
-        <SectionCard title="Constitution" id="fund-constitution-link" bodyClassName="fund-card-body">
-          {current?.activeId ? <button type="button" className="btn-secondary" onClick={onConstitution}>Read current constitution</button> : null}
-          {versions.status === "LoadingFirstPage" ? <p role="status">Loading versions…</p>
-            : versions.results.length === 0 ? <p>No constitution has been published.</p> : (
-              <ul className="fund-admin-list">
-                {versions.results.map((version) => (
-                  <li key={version.id}>
-                    <strong>Version {version.version}{version.id === current?.activeId ? " · Current" : ""}</strong>
-                    <p>Effective {formatConstitutionDate(version.effectiveAt)}</p>
-                    {version.changes && <p>{version.changes}</p>}
-                    {version.id !== current?.activeId && (
-                      <button type="button" className="btn-secondary" onClick={() => onVersion(version.id)}>Read version {version.version}</button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+        <SectionCard title="Fund rules" id="fund-constitution-link" bodyClassName="fund-card-body">
+          <p>See how much members put in, what the fund can help pay for, and how the family makes decisions.</p>
+          {current?.activeId && <div className="fund-admin-actions">
+            <button type="button" className={current.needsAgreement ? "btn-secondary" : "btn-primary"} onClick={onConstitution}>Read the fund rules</button>
+            {current.needsAgreement && <button type="button" className="btn-primary" onClick={onReviewRules}>Review and agree to the rules</button>}
+          </div>}
+          {versions.status === "LoadingFirstPage" ? <p role="status">Loading the rules…</p>
+            : versions.results.length === 0 ? <p>The fund hasn’t published its rules yet.</p> : (
+              <details className="fund-document-disclosure">
+                <summary>Versions and changes</summary>
+                <ul className="fund-admin-list">
+                  {versions.results.map((version) => (
+                    <li key={version.id}>
+                      <strong>Version {version.version}{version.id === current?.activeId ? " · Current" : ""}</strong>
+                      <p>Effective {formatConstitutionDate(version.effectiveAt)}</p>
+                      {version.changes && <p>{version.changes}</p>}
+                      {version.id !== current?.activeId && (
+                        <button type="button" className="btn-secondary" onClick={() => onVersion(version.id)}>Read version {version.version}</button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {versions.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => versions.loadMore(12)}>More versions</button>}
+              </details>
             )}
-          {versions.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => versions.loadMore(12)}>More versions</button>}
         </SectionCard>
-        <FundAgreementList fundId={fundId} view="mine" />
         <SharedFundDocuments fundId={fundId} />
+        <FundAgreementList fundId={fundId} view="mine" />
       </div>
     </section>
   );
@@ -97,18 +105,22 @@ function SharedFundDocuments({ fundId }: { fundId: Id<"funds"> }) {
 
   return (
     <SectionCard title="Shared documents" id="shared-documents-heading" bodyClassName="fund-card-body">
+      <p>Files the fund administrators have shared with the family.</p>
       {canManage && (
-        <form className="fund-form" onSubmit={(event) => {
-          event.preventDefault();
-          void uploadDocument(event.currentTarget);
-        }}>
-          <label>Document title<input className="form-input" required maxLength={150} name="title" /></label>
-          <label>PDF file
-            <input type="file" name="pdf" accept="application/pdf,.pdf" aria-describedby="fund-document-limit" required />
-          </label>
-          <p id="fund-document-limit">Up to {fundDocumentMaxMb} MB. Active fund members can open shared documents.</p>
-          <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Uploading…" : "Add shared document"}</button>
-        </form>
+        <details className="fund-document-disclosure">
+          <summary>Share a PDF with the fund</summary>
+          <form className="fund-form" onSubmit={(event) => {
+            event.preventDefault();
+            void uploadDocument(event.currentTarget);
+          }}>
+            <label>Document title<input className="form-input" required maxLength={150} name="title" /></label>
+            <label>PDF file
+              <input type="file" name="pdf" accept="application/pdf,.pdf" aria-describedby="fund-document-limit" required />
+            </label>
+            <p id="fund-document-limit">Up to {fundDocumentMaxMb} MB. Active fund members can open shared documents.</p>
+            <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Uploading…" : "Add shared document"}</button>
+          </form>
+        </details>
       )}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
@@ -146,9 +158,9 @@ export function FundAgreementList({ fundId, view }: { fundId: Id<"funds">; view:
   const { results, status, loadMore } = usePaginatedQuery(api.fundAgreements.list, { fundId, view }, { initialNumItems: 12 });
   const [open, setOpen] = useState<Id<"constitutionAcceptances"> | null>(null);
   return (
-    <SectionCard title={view === "mine" ? "My agreements" : "Member agreements"} id="fund-agreements-heading" bodyClassName="fund-card-body" className="fund-agreement-list">
+    <SectionCard title={view === "mine" ? "Your signed agreements" : "Member agreements"} id="fund-agreements-heading" bodyClassName="fund-card-body" className="fund-agreement-list">
       {status === "LoadingFirstPage" ? <p role="status">Loading agreements…</p> :
-        results.length === 0 ? <p>{view === "mine" ? "Your accepted agreements will appear here." : "No agreements have been recorded."}</p> : (
+        results.length === 0 ? <p>{view === "mine" ? "Copies of the rules you’ve agreed to will appear here." : "No agreements have been recorded."}</p> : (
           <ul className="fund-admin-list">
             {results.map((agreement) => (
               <AgreementRow key={agreement.id} fundId={fundId} agreement={agreement}

@@ -119,7 +119,18 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .fund-balance-overview summary { color: #cdeae0; cursor: pointer; padding-block: 10px; font-size: 13px; }
 .fund-balance-extra { display: grid; gap: 10px; }
 .fund-balance-overview .meter-label { color: #d3ebe5; }
-.fund-next-actions button { text-align: left; white-space: normal; }
+.fund-home-next { border-inline-start: 4px solid #397363; }
+.fund-home-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fund-home-actions button { max-width: 100%; min-height: 44px; text-align: left; white-space: normal; }
+.fund-home-due:empty { display: none; }
+.fund-home-arrears { border-inline-start: 4px solid #a96623; }
+.fund-claim-requester { font-weight: 650; color: #405e58; }
+.fund-claim-requester[data-owner="true"] { color: #24533b; }
+.fund-support-breakdown { display: grid; gap: 9px; border-radius: 12px; padding: 12px; background: #e8f1ed; color: #214c40; }
+.fund-support-breakdown .fund-rule-lines > div:last-child { padding-bottom: 0; }
+.fund-loan-remaining { color: #214c40; }
+.fund-loan-remaining strong { font-size: clamp(23px, 5vw, 32px); }
+.fund-payout-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px; border-radius: 9px; background: #e8f1ed; color: #214c40; }
 .fund-claim-filters { display: grid; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
 .fund-claim-filters p, .fund-claim-context p, .fund-claim-row-detail p { color: var(--ink-soft); max-width: 65ch; }
 .fund-filter-row { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -203,9 +214,9 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .constitution-section { display: grid; gap: 12px; padding: clamp(15px, 4vw, 24px); }
 .constitution-section h3 { font-size: 23px; }
 .constitution-copy { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
-.constitution-section a.btn-secondary { min-height: 44px; text-decoration: none; }
-.constitution-section a.btn-secondary:focus-visible { outline: 3px solid var(--mint); outline-offset: 2px; }
-#constitution-full-text { scroll-margin-top: 90px; }
+.constitution-section > .btn-secondary { justify-self: start; min-height: 44px; }
+.fund-document-disclosure > summary { padding-block: 10px; font-weight: 650; cursor: pointer; }
+.fund-document-disclosure > :not(summary) { margin-top: 8px; }
 .constitution-section .constitution-agreement { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .constitution-agreement input { flex: 0 0 auto; width: 18px; height: 18px; accent-color: var(--ink); }
 .constitution-notice { padding: 12px; border-radius: 10px; background: var(--amber-soft); }

@@ -22,15 +22,14 @@ export function FundContributions({ fundId, onLedger }: FundRef & { onLedger: ()
   return (
     <section className="page-stack fund-contributions" aria-labelledby="fund-contributions-title">
       <PageHeader id="fund-contributions-title" title="Contributions"
-        description={summary?.canManage ? "See who has paid this month and record money that has arrived in the bank."
-          : "See what you owe and what the treasurers have recorded against your contributions."}
+        description={summary?.canViewRoster ? "See who has paid in, who still has money due, and your own payments."
+          : "See what you owe and what you’ve paid into the fund."}
         action={summary?.canManage && <button type="button" className="btn-primary" onClick={onLedger}>Open fund ledger</button>} />
       {!summary ? <p role="status">Opening contributions…</p> : (
         <>
           {summary.canManage && summary.firstMonth && <MonthlyContributionRoster fundId={fundId} firstMonth={summary.firstMonth} />}
-          <SectionCard title="My contributions" id="my-contribution-heading" bodyClassName="fund-card-body">
-            <ContributionRecords fundId={fundId} />
-          </SectionCard>
+          <MyContributions fundId={fundId} />
+          {!summary.canManage && summary.canViewRoster && summary.firstMonth && <MonthlyContributionRoster fundId={fundId} firstMonth={summary.firstMonth} />}
           <SectionCard title="Contribution schedule" bodyClassName="fund-card-body">
             {summary.firstMonth ? (
               <>
@@ -55,6 +54,26 @@ export function FundContributions({ fundId, onLedger }: FundRef & { onLedger: ()
   );
 }
 
+function MyContributions({ fundId }: FundRef) {
+  const [onlyUnpaid, setOnlyUnpaid] = useState(false);
+  const unpaid = usePaginatedQuery(api.fundDashboard.outstanding, onlyUnpaid ? { fundId } : "skip", { initialNumItems: 12 });
+  useEffect(() => {
+    if (onlyUnpaid && !unpaid.results.length && unpaid.status === "CanLoadMore") unpaid.loadMore(12);
+  }, [onlyUnpaid, unpaid]);
+  return <SectionCard title="My contributions" id="my-contribution-heading" bodyClassName="fund-card-body">
+    <div className="fund-filter-row" role="group" aria-label="My contributions filter">
+      <button type="button" aria-pressed={!onlyUnpaid} onClick={() => setOnlyUnpaid(false)}>All months</button>
+      <button type="button" aria-pressed={onlyUnpaid} onClick={() => setOnlyUnpaid(true)}>Still to pay</button>
+    </div>
+    {onlyUnpaid ? <>
+      {unpaid.results.length > 0 ? <dl className="fund-rule-lines">
+        {unpaid.results.map(({ month, pence }) => <div key={month}><dt>{monthLabel(month)}</dt><dd>{pounds(pence)} left to pay</dd></div>)}
+      </dl> : unpaid.status === "Exhausted" ? <p>You’re caught up with your contributions.</p> : <p role="status">Looking for unpaid months…</p>}
+      {unpaid.results.length > 0 && unpaid.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => unpaid.loadMore(12)}>Show older months</button>}
+    </> : <ContributionRecords fundId={fundId} />}
+  </SectionCard>;
+}
+
 function MonthlyContributionRoster({ fundId, firstMonth }: FundRef & { firstMonth: string }) {
   const [month, setMonth] = useState(() => {
     const current = londonMonth(Date.now());
@@ -70,7 +89,7 @@ function MonthlyContributionRoster({ fundId, firstMonth }: FundRef & { firstMont
   function stepMonth(offset: number) {
     if (validMonth) setMonth(calendarOffset(`${month}-01`, offset).slice(0, 7));
   }
-  return <SectionCard title="Member payments by month" bodyClassName="fund-card-body">
+  return <SectionCard title="Who has paid this month?" bodyClassName="fund-card-body">
     <div className="fund-contribution-controls">
       <div className="fund-month-controls">
         <label>Contribution month<input className="form-input" type="month" min={firstMonth} value={month}
@@ -84,7 +103,7 @@ function MonthlyContributionRoster({ fundId, firstMonth }: FundRef & { firstMont
           <button key={value} type="button" aria-pressed={payment === value} onClick={() => setPayment(value)}>{label}</button>)}
       </div>
     </div>
-    <p>Payments appear here after a treasurer allocates a bank receipt to the month.</p>
+    <p>Payments appear here once a treasurer records the money against that month.</p>
     {!validMonth ? <p>Choose a month to see its contributions.</p> : results.length ? (
       <div className="fund-payment-table">
         <table>

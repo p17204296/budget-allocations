@@ -1,7 +1,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
-import { claimEvidenceLimit, claimRef } from "./claimValidators";
+import { claimEvidenceLimit, claimEvidenceType, claimRef } from "./claimValidators";
 import { payoutStatus } from "./fundDecisionValidators";
 import { getActiveFundMembership, getCurrentFundMember, requireFundTreasurer } from "./lib/fundAccess";
 import { evaluateClaim } from "./lib/fundEligibility";
@@ -23,8 +23,10 @@ export const detail = query({
   args: claimRef,
   returns: v.union(v.null(), v.object({
     id: v.id("fundPayouts"), state: payoutStatus, amountPence: v.number(), actualPence: v.optional(v.number()),
+    loanPence: v.optional(v.number()),
     transferDay: v.optional(v.string()), payee: v.optional(v.string()), bankReference: v.optional(v.string()),
     proofId: v.optional(v.id("fundClaimEvidence")), isSender: v.boolean(), canAct: v.boolean(), canRecover: v.boolean(),
+    recordedProof: v.optional(v.object({ id: v.id("fundClaimEvidence"), filename: v.string(), mimeType: claimEvidenceType })),
     isRecorder: v.boolean(), preparationRevision: v.number(), transferAttempt: v.number(), transferRevision: v.number(),
     attemptProof: v.array(v.object({ id: v.id("fundClaimEvidence"), filename: v.string() })),
   })),
@@ -36,21 +38,27 @@ export const detail = query({
     const isTreasurer = actor.roles.includes("treasurer");
     if (!owner && !isTreasurer) return null;
     const payout = await ctx.db.get("fundPayouts", claim.payoutId);
-    const sender = payout?.senderId && await getActiveFundMembership(ctx, payout.senderId, fundId);
-    const files = payout?.fundId === fundId && isTreasurer && !owner && (payout.state === "authorised" || payout.state === "uncertain")
-      ? await ctx.db.query("fundClaimEvidence").withIndex("by_payout_and_attempt", (q) =>
-        q.eq("payoutId", payout._id).eq("transferAttempt", payout.transferAttempt ?? 0)).take(claimEvidenceLimit)
-      : [];
-    return payout?.fundId === fundId ? {
+    if (payout?.fundId !== fundId) return null;
+    const [sender, files, loan, proof] = await Promise.all([
+      payout.senderId && getActiveFundMembership(ctx, payout.senderId, fundId),
+      isTreasurer && !owner && (payout.state === "authorised" || payout.state === "uncertain")
+        ? ctx.db.query("fundClaimEvidence").withIndex("by_payout_and_attempt", (q) =>
+          q.eq("payoutId", payout._id).eq("transferAttempt", payout.transferAttempt ?? 0)).take(claimEvidenceLimit) : [],
+      payout.state === "paid" ? ctx.db.query("fundLoans").withIndex("by_payout", (q) => q.eq("payoutId", payout._id)).unique() : null,
+      payout.proofId ? ctx.db.get("fundClaimEvidence", payout.proofId) : null,
+    ]);
+    return {
       id: payout._id, state: payout.state, amountPence: payout.amountPence, actualPence: payout.actualPence,
+      loanPence: loan?.fundId === fundId ? loan.principalPence : undefined,
       transferDay: payout.transferDay, payee: isTreasurer ? payout.payee : undefined,
       bankReference: isTreasurer ? payout.bankReference : undefined, proofId: payout.proofId,
+      recordedProof: proof?.claimId === claim._id && proof.purpose === "transfer" ? { id: proof._id, filename: proof.filename, mimeType: proof.mimeType } : undefined,
       isSender: actor.userId === payout.senderId, canAct: !owner && isTreasurer,
       isRecorder: actor.userId === payout.recordedBy, preparationRevision: payout.preparationRevision ?? 0,
       transferAttempt: payout.transferAttempt ?? 0, transferRevision: payout.transferRevision ?? 0,
       attemptProof: files.map(({ _id: id, filename }) => ({ id, filename })),
       canRecover: !owner && isTreasurer && payout.state === "uncertain" && (!sender || !sender.roles.includes("treasurer")),
-    } : null;
+    };
   },
 });
 

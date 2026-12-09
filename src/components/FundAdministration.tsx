@@ -46,6 +46,7 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
   return (
     <div className="fund-administration">
       <VotingPrivacy fundId={fundId} canEdit />
+      <PaymentVisibility fundId={fundId} />
       <SectionCard title="Invitations" id="fund-invitations-heading" bodyClassName="fund-card-body">
         <SaveForm className="fund-form" saveTitle="Invitation" saveLabel="Send invitation" saving={busy} inert={busy} onSubmit={(event) => {
           event.preventDefault();
@@ -110,6 +111,27 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
       <FundAgreementList fundId={fundId} view="admin" />
     </div>
   );
+}
+
+function PaymentVisibility({ fundId }: { fundId: Id<"funds"> }) {
+  const settings = useQuery(api.fundContributions.summary, { fundId });
+  const setVisibility = useMutation(api.fundContributions.setPaymentVisibility);
+  return <SectionCard title="Who can see member payments?" bodyClassName="fund-card-body">
+    <p>Every member can see their own payments. Choose who can see the monthly list of members, what they’ve paid and what’s still due.</p>
+    {settings && <FundForm key={settings.paymentVisibility} label="Save payment visibility" submit={async (data) => {
+      const visibility = field(data, "visibility");
+      if (visibility === "treasurers" || visibility === "members") {
+        await setVisibility({ fundId, visibility });
+        toast.success("Payment visibility saved.");
+      }
+    }}>
+      <label>Monthly payment list<select className="form-input" name="visibility" defaultValue={settings.paymentVisibility}>
+        <option value="treasurers">Treasurers only</option>
+        <option value="members">All active fund members</option>
+      </select></label>
+      <p>Treasurers still record payments and check them against the bank statement.</p>
+    </FundForm>}
+  </SectionCard>;
 }
 
 export function VotingPrivacy({ fundId, canEdit = false }: { fundId: Id<"funds">; canEdit?: boolean }) {

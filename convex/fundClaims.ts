@@ -8,7 +8,7 @@ import { paginated } from "./fundValidators";
 import { claimAccess, requireClaimOwner } from "./lib/claimAccess";
 import { getActiveFundMembership, getCurrentFundMember } from "./lib/fundAccess";
 import { claimEvidenceMaxMb } from "./lib/claimEvidenceLimit";
-import { latestAcceptance, requireConstitutionConsent } from "./lib/constitutionConsent";
+import { fundMemberDisplayName, requireConstitutionConsent } from "./lib/constitutionConsent";
 import { audit, changeReserved, requireAccount } from "./lib/fundLedger";
 import { evaluateClaim } from "./lib/fundEligibility";
 
@@ -17,6 +17,7 @@ export const list = query({
   returns: paginated(v.object({
     id: v.id("fundClaims"), category: v.optional(claimCategory), status: claimStatus, preview: v.string(),
     requestedPence: v.optional(v.number()), sharedWithTreasurers: v.boolean(),
+    owner: v.boolean(), claimant: v.optional(v.string()),
   })),
   handler: async (ctx, { fundId, view, stage, paginationOpts }) => {
     const member = await getCurrentFundMember(ctx, fundId);
@@ -27,10 +28,12 @@ export const list = query({
       ? ctx.db.query("fundClaims").withIndex("by_fund_and_claimant", (q) => q.eq("fundId", fundId).eq("claimantId", member.userId))
       : ctx.db.query("fundClaims").withIndex("by_fund_and_shared", (q) => q.eq("fundId", fundId).eq("sharedWithTreasurers", true));
     const page = await rows.order("desc").paginate({ ...paginationOpts, maximumRowsRead: 32 });
-    return { ...page, page: page.page.filter((claim) =>
-      matchesClaimStage(claim.status, stage) && (view !== "review" || stage !== "active" || claim.claimantId !== member.userId)).map((claim) => ({
-      id: claim._id, status: claim.status, preview: claim.details.description.slice(0, 120),
-      category: claim.details.category, requestedPence: claim.details.requestedPence, sharedWithTreasurers: claim.sharedWithTreasurers,
+    return { ...page, page: await Promise.all(page.page.filter((claim) =>
+      matchesClaimStage(claim.status, stage) && (view !== "review" || stage !== "active" || claim.claimantId !== member.userId)).map(async (claim) => {
+      const owner = claim.claimantId === member.userId;
+      return { id: claim._id, status: claim.status, preview: claim.details.description.slice(0, 120), owner,
+        claimant: owner ? undefined : await fundMemberDisplayName(ctx, fundId, claim.claimantId) ?? undefined,
+        category: claim.details.category, requestedPence: claim.details.requestedPence, sharedWithTreasurers: claim.sharedWithTreasurers };
     })) };
   },
 });
@@ -60,6 +63,7 @@ export const read = query({
   returns: v.union(v.null(), v.object({
     id: v.id("fundClaims"), owner: v.boolean(), status: claimStatus, revision: v.number(), details: claimDetails,
     sharedWithTreasurers: v.boolean(), submittedAt: v.optional(v.number()), claimant: v.optional(v.string()), evidenceMaxMb: v.number(),
+    shareRequesterName: v.optional(v.boolean()),
     evidence: v.array(v.object({ id: v.id("fundClaimEvidence"), filename: v.string(), mimeType: claimEvidenceType, purpose: claimEvidencePurpose })),
   })),
   handler: async (ctx, { fundId, id }) => {
@@ -70,13 +74,12 @@ export const read = query({
     const [expenseFiles, voterFiles, claimant] = await Promise.all([
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", undefined)).take(claimEvidenceLimit),
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", "voter")).take(claimEvidenceLimit),
-      owner ? undefined : latestAcceptance(ctx, fundId, claim.claimantId),
+      owner ? undefined : fundMemberDisplayName(ctx, fundId, claim.claimantId),
     ]);
-    const claimantName = !owner && !claimant ? await ctx.db.get("users", claim.claimantId) : undefined;
     return {
       id: claim._id, owner, status: claim.status, revision: claim.revision, details: claim.details,
       sharedWithTreasurers: claim.sharedWithTreasurers, submittedAt: claim.submittedAt, evidenceMaxMb: claimEvidenceMaxMb(),
-      claimant: claimant?.fullName ?? claimantName?.name ?? claimantName?.email,
+      claimant: claimant ?? undefined, shareRequesterName: owner ? claim.shareRequesterName ?? false : undefined,
       evidence: [...expenseFiles, ...voterFiles].map((file) => ({ id: file._id, filename: file.filename, mimeType: file.mimeType, purpose: file.purpose })),
     };
   },
@@ -145,8 +148,8 @@ export const saveDraft = mutation({
 });
 
 export const submit = mutation({
-  args: { ...claimRef, revision: v.number(), confirmedSharing: v.boolean() }, returns: v.null(),
-  handler: async (ctx, { revision, confirmedSharing, ...args }) => {
+  args: { ...claimRef, revision: v.number(), confirmedSharing: v.boolean(), shareRequesterName: v.optional(v.boolean()) }, returns: v.null(),
+  handler: async (ctx, { revision, confirmedSharing, shareRequesterName, ...args }) => {
     const claim = await requireClaimOwner(ctx, args);
     if (confirmedSharing && claim.status === "submitted" && claim.revision === revision + 1) return null;
     if (claim.status !== "draft" || claim.revision !== revision) throw new ConvexError("This draft changed. Reopen it before submitting.");
@@ -160,8 +163,18 @@ export const submit = mutation({
       q.eq("claimId", claim._id).eq("purpose", undefined)).first();
     if (!evidence) throw new ConvexError("Attach an estimate, invoice or receipt before submitting.");
     await ctx.db.patch("fundClaims", claim._id, {
-      status: "submitted", sharedWithTreasurers: true, submittedAt: now, versionId: version._id, revision: revision + 1,
+      status: "submitted", sharedWithTreasurers: true, submittedAt: now, versionId: version._id, revision: revision + 1, shareRequesterName,
     });
+    return null;
+  },
+});
+
+export const setNameSharing = mutation({
+  args: { ...claimRef, shareRequesterName: v.boolean() }, returns: v.null(),
+  handler: async (ctx, { shareRequesterName, ...args }) => {
+    const claim = await requireClaimOwner(ctx, args);
+    if (!claim.submittedAt) throw new ConvexError("Submit the claim before changing how your name is shown.");
+    await ctx.db.patch("fundClaims", claim._id, { shareRequesterName });
     return null;
   },
 });

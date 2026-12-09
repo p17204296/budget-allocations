@@ -372,7 +372,7 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
   if (page === "constitution") return <MemberConstitution fundId={fund.fundId} versionId={resourceId}
     onHome={() => onOpenPage("documents")} />;
   if (page === "documents") return <FundDocuments fundId={fund.fundId} onConstitution={() => onOpenPage("constitution")}
-    onVersion={(id) => onOpenPage("constitution", id)} />;
+    onVersion={(id) => onOpenPage("constitution", id)} onReviewRules={() => onOpenPage("review")} />;
   if (page === "review") return <MemberConstitutionReview fundId={fund.fundId} onBack={onHome}
     onAccepted={() => { toast.success("Agreement recorded."); onOpenPage("documents"); }} />;
   if (page === "claims") return <FundClaims fundId={fund.fundId} claimId={resourceId}
@@ -389,7 +389,7 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
       <PageHeader id="fund-settings-heading" title="Fund settings" description={fund.name} action={<div className="fund-admin-actions">
         <button type="button" className="btn-secondary" onClick={() => onOpenPage("roles")}>Roles and members</button>
         {canManage && <>
-          <button type="button" className="btn-secondary" onClick={() => onOpenPage("publish")}>Manage constitution</button>
+          <button type="button" className="btn-secondary" onClick={() => onOpenPage("publish")}>Manage fund rules</button>
           <button type="button" className="btn-secondary" onClick={() => onOpenPage("audit")}>Audit history</button>
         </>}
       </div>} />

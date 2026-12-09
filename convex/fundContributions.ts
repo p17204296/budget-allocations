@@ -3,9 +3,10 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
-import { membershipStatus, paginated } from "./fundValidators";
+import { membershipStatus, paginated, paymentVisibility } from "./fundValidators";
 import { activeAt, contributionObligation, contributionProgram, updateContributionMonth } from "./lib/contributionSchedule";
-import { getCurrentFundMember, requireFundTreasurer } from "./lib/fundAccess";
+import { getCurrentFundMember, requireFundAdministrator, requireFundTreasurer } from "./lib/fundAccess";
+import { audit } from "./lib/fundLedger";
 import { londonMidnight, londonMonth, validateContributionMonth } from "./lib/londonCalendar";
 import { currentConstitution } from "./lib/publishConstitution";
 import { fundMemberDisplayName } from "./lib/constitutionConsent";
@@ -26,15 +27,33 @@ export const summary = query({
   args: fund,
   returns: v.union(v.null(), v.object({
     scheduledPence: v.number(), firstMonth: v.union(v.string(), v.null()), nextMonth: v.union(v.string(), v.null()), canManage: v.boolean(),
+    paymentVisibility, canViewRoster: v.boolean(),
   })),
   handler: async (ctx, { fundId }) => {
     const membership = await getCurrentFundMember(ctx, fundId);
     if (!membership) return null;
-    const program = await contributionProgram(ctx, fundId);
+    const [program, record] = await Promise.all([contributionProgram(ctx, fundId), ctx.db.get("funds", fundId)]);
+    if (!record) return null;
+    const visibility = record.paymentVisibility ?? "treasurers";
+    const canManage = membership.roles.includes("treasurer");
     return {
       scheduledPence: program?.scheduledPence ?? 0, firstMonth: program?.firstMonth ?? null, nextMonth: program?.nextMonth ?? null,
-      canManage: membership.roles.includes("treasurer"),
+      canManage, paymentVisibility: visibility, canViewRoster: canManage || visibility === "members",
     };
+  },
+});
+
+export const setPaymentVisibility = mutation({
+  args: { ...fund, visibility: paymentVisibility }, returns: v.null(),
+  handler: async (ctx, { fundId, visibility }) => {
+    const administrator = await requireFundAdministrator(ctx, fundId);
+    const record = await ctx.db.get("funds", fundId);
+    if (!record) throw new ConvexError("Fund unavailable.");
+    if ((record.paymentVisibility ?? "treasurers") === visibility) return null;
+    await ctx.db.patch("funds", fundId, { paymentVisibility: visibility });
+    await audit(ctx, fundId, administrator.userId, "paymentVisibilityChanged", fundId,
+      visibility === "members" ? "Shared with active fund members" : "Limited to treasurers");
+    return null;
   },
 });
 
@@ -105,18 +124,22 @@ export const monthRoster = query({
   })),
   handler: async (ctx, { fundId, month, payment, paginationOpts }) => {
     const actor = await getCurrentFundMember(ctx, fundId);
-    if (!actor?.roles.includes("treasurer")) return emptyPage;
+    if (!actor) return emptyPage;
+    const treasurer = actor.roles.includes("treasurer");
+    if (!treasurer && (await ctx.db.get("funds", fundId))?.paymentVisibility !== "members") return emptyPage;
     validateContributionMonth(month);
     const page = await ctx.db.query("fundContributionObligations").withIndex("by_fund_and_month", (q) =>
       q.eq("fundId", fundId).eq("month", month)).paginate({ ...paginationOpts, maximumRowsRead: 32 });
-    return { ...page, page: await Promise.all(page.page.filter(({ amountPence, paidPence = 0 }) => {
+    const rows = await Promise.all(page.page.filter(({ amountPence, paidPence = 0 }) => {
       if (payment === "all") return true;
       return amountPence > 0 && (payment === "outstanding" ? paidPence < amountPence : paidPence >= amountPence);
     }).map(async (row) => {
       const member = await ctx.db.get("fundMemberships", row.membershipId);
+      if (!treasurer && (member?.fundId !== fundId || member.status !== "active")) return null;
       const name = member?.fundId === fundId ? await fundMemberDisplayName(ctx, fundId, member.userId) : null;
       return { id: row._id, membershipId: row.membershipId, name: name ?? "Fund member", duePence: row.amountPence, paidPence: row.paidPence ?? 0 };
-    })) };
+    }));
+    return { ...page, page: rows.filter((row) => row !== null) };
   },
 });
 

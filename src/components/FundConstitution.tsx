@@ -5,6 +5,7 @@ import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { InviteSource } from "../../convex/lib/fundInviteAccess";
 import { formatConstitutionDate, type ConstitutionDocument, type ConstitutionSource } from "../../convex/constitutionValidators";
+import { pounds } from "./FundForm";
 import { PdfPreview } from "./PdfPreview";
 import { Card, PageHeader, SectionCard } from "./ui";
 
@@ -35,44 +36,46 @@ export function ConstitutionNotice({ fundId, fundName, onReview }: { fundId: Id<
   if (!status?.needsAgreement) return null;
   return (
     <aside className="constitution-reminder" aria-label={`Updated rules for ${fundName}`}>
-      <p><strong>{fundName}</strong> has updated its rules. Review constitution version {status.version} to give your agreement.</p>
-      <button type="button" className="btn-secondary" onClick={onReview}>Review updated constitution</button>
+      <p><strong>{fundName}</strong> has updated its rules. Read version {status.version} before agreeing.</p>
+      <button type="button" className="btn-secondary" onClick={onReview}>Review updated rules</button>
     </aside>
   );
 }
 
 function ConstitutionText({ source, document }: { source: ConstitutionSource; document: ConstitutionDocument }) {
-  const fullText = useRef<HTMLHeadingElement>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const download = useAction(api.fundConstitutionPdf.download);
   const loadPdf = useCallback(() => download({ source, versionId: document.id }), [document.id, download, source]);
   return (
-    <article className="constitution-document" aria-label="Fund constitution">
+    <article className="constitution-document" aria-label={`Fund rules for ${document.fundName}`}>
       <header>
-        <h2>Fund constitution</h2>
-        <p>{document.fundName}</p>
+        <h2>{document.fundName}</h2>
         <p>Version {document.version} · Effective {formatConstitutionDate(document.effectiveAt)}</p>
       </header>
       <Card className="constitution-section">
-        <h3>In plain English</h3>
+        <h3>In brief</h3>
         <p className="constitution-copy">{document.summary}</p>
-        <div className="fund-admin-actions">
-          <a className="btn-secondary" href="#constitution-full-text" onClick={(event) => {
-            event.preventDefault();
-            fullText.current?.focus({ preventScroll: true });
-            fullText.current?.scrollIntoView();
-          }}>Read full constitution</a>
-          <button type="button" className="btn-secondary" aria-expanded={previewOpen}
-            aria-controls={previewOpen ? "constitution-pdf-preview" : undefined} onClick={() => setPreviewOpen(!previewOpen)}>
-            {previewOpen ? "Close PDF preview" : "Preview PDF"}
-          </button>
-        </div>
+      </Card>
+      {document.rules && <Card className="constitution-section">
+        <h3>Rules at a glance</h3>
+        <dl className="fund-rule-lines">
+          <div><dt>Monthly contribution</dt><dd>{pounds(document.rules.monthlyContributionPence)}</dd></div>
+          <div><dt>Initial saving period</dt><dd>{document.rules.waitingMonths} months</dd></div>
+          <div><dt>Most the fund can cover of a cost</dt><dd>{document.rules.costSharePercent}%</dd></div>
+        </dl>
+        <p>{document.rules.allowLoans ? "Members can vote to offer a gift, an interest-free loan, or a mix of both." : "Members can vote to offer a gift that the recipient keeps."}</p>
+      </Card>}
+      <Card className="constitution-section">
+        <details className="fund-document-disclosure" open={source.kind !== "member" || undefined}>
+          <summary>Read the full rules (constitution)</summary>
+          <p className="constitution-copy">{document.text}</p>
+        </details>
+        <button type="button" className="btn-secondary" aria-expanded={previewOpen}
+          aria-controls={previewOpen ? "constitution-pdf-preview" : undefined} onClick={() => setPreviewOpen(!previewOpen)}>
+          {previewOpen ? "Close PDF preview" : "Preview PDF"}
+        </button>
       </Card>
       {previewOpen && <PdfPreview id="constitution-pdf-preview" loadPdf={loadPdf} />}
-      <Card className="constitution-section" labelledBy="constitution-full-text">
-        <h3 id="constitution-full-text" ref={fullText} tabIndex={-1}>Full constitution</h3>
-        <p className="constitution-copy">{document.text}</p>
-      </Card>
     </article>
   );
 }
@@ -95,7 +98,7 @@ export function ConstitutionReview({ invitationSource, onFund, onVerifyAgain, on
   useEffect(() => {
     if (!currentId) return;
     if (latestReviewed.current && latestReviewed.current !== currentId) {
-      setNotice("The constitution has changed. Review the current version before agreeing.");
+      setNotice("The fund rules have changed. Review the current version before agreeing.");
     }
     latestReviewed.current = currentId;
   }, [currentId]);
@@ -110,7 +113,7 @@ export function ConstitutionReview({ invitationSource, onFund, onVerifyAgain, on
           onFund(result.fundId);
           break;
         case "reviewCurrent":
-          setNotice("The constitution has changed. Review the current version before agreeing.");
+          setNotice("The fund rules have changed. Review the current version before agreeing.");
           refresh();
           break;
         case "verifyAgain":
@@ -126,15 +129,15 @@ export function ConstitutionReview({ invitationSource, onFund, onVerifyAgain, on
     }
   }
 
-  if (current === undefined) return <p role="status">Loading the constitution…</p>;
+  if (current === undefined) return <p role="status">Loading the fund rules…</p>;
   if (current === null) return (
     <>
-      <p>Verify your email again to review the constitution.</p>
+      <p>Verify your email again to read the fund rules.</p>
       <button type="button" className="btn-secondary" onClick={onVerifyAgain}>Verify email again</button>
     </>
   );
   const { document } = current;
-  if (!document) return <p role="status">Email verified. The fund administrator will let you know when the constitution is available.</p>;
+  if (!document) return <p role="status">Email verified. The fund administrator will let you know when the fund rules are available.</p>;
   return (
     <>
       {notice && <p className="constitution-notice" role="status">{notice}</p>}
@@ -160,7 +163,7 @@ function AgreementForm({ version, name, setName, error, pending, label, onSubmit
         </label>
         <label className="constitution-agreement">
           <input type="checkbox" name="agreed" required />
-          <span>I have read and agree to constitution version {version}.</span>
+          <span>I have read the full fund rules and agree to version {version}.</span>
         </label>
         {error && <p role="alert">{error}</p>}
         <button type="submit" className="btn-primary" disabled={pending}>{pending ? "Recording agreement…" : label}</button>
@@ -188,9 +191,9 @@ function ReactivationAgreement({ fundId, onFund }: { fundId: Id<"funds">; onFund
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  if (current === undefined) return <p role="status">Loading the constitution…</p>;
+  if (current === undefined) return <p role="status">Loading the fund rules…</p>;
   const document = current?.document;
-  if (!document) return <p>A current reactivation approval and constitution are required.</p>;
+  if (!document) return <p>To rejoin, you need the fund’s current rules and approval from an administrator.</p>;
   return <>
     <ConstitutionText key={document.id} source={source} document={document} />
     <AgreementForm key={`reactivation-${document.id}`} version={document.version} name={name} setName={setName} pending={pending} error={error}
@@ -199,7 +202,7 @@ function ReactivationAgreement({ fundId, onFund }: { fundId: Id<"funds">; onFund
         void accept({ fundId, versionId: document.id, fullName: name, agreed }).then((result) => {
           if (result === "active") onFund(fundId);
           else {
-            setError(result === "reviewCurrent" ? "The constitution changed. Review the current version before agreeing." : "This approval is unavailable.");
+            setError(result === "reviewCurrent" ? "The fund rules have changed. Review the current version before agreeing." : "This approval is unavailable.");
             refresh();
           }
         }).catch((reason: unknown) => setError(reason instanceof ConvexError && typeof reason.data === "string" ? reason.data : "Unable to restore membership."))
@@ -216,9 +219,9 @@ export function MemberConstitution({ fundId, versionId, onHome }: { fundId: Id<"
   const document = versionId ? historical : current?.document;
   return (
     <section className="page-stack member-constitution" aria-labelledby="constitution-page-heading">
-      <PageHeader id="constitution-page-heading" title="Constitution" action={<button type="button" className="btn-secondary" onClick={onHome}>Back to documents</button>} />
-      {loading ? <p role="status">Loading the constitution…</p> : !document
-        ? <p>The constitution is unavailable.</p>
+      <PageHeader id="constitution-page-heading" title="Fund rules" action={<button type="button" className="btn-secondary" onClick={onHome}>Back to documents</button>} />
+      {loading ? <p role="status">Loading the fund rules…</p> : !document
+        ? <p>The fund rules are unavailable.</p>
         : <ConstitutionText key={document.id} source={source} document={document} />}
     </section>
   );
@@ -243,10 +246,10 @@ export function MemberConstitutionReview({ fundId, onBack, onAccepted }: {
       const result = await agree({ fundId, versionId, fullName: name, agreed });
       if (result.kind === "accepted") onAccepted();
       else if (result.kind === "reviewCurrent") {
-        setError("The constitution has changed. Review the current version before agreeing.");
+        setError("The fund rules have changed. Review the current version before agreeing.");
         refresh();
       } else {
-        setError("The constitution is unavailable for your account.");
+        setError("The fund rules are unavailable for your account.");
       }
     } catch (err) {
       setError(err instanceof ConvexError && typeof err.data === "string" ? err.data : "Couldn’t record your agreement. Try again.");
@@ -258,9 +261,9 @@ export function MemberConstitutionReview({ fundId, onBack, onAccepted }: {
   const document = current?.document;
   return (
     <section className="page-stack member-constitution" aria-labelledby="constitution-review-heading">
-      <PageHeader id="constitution-review-heading" title="Review the constitution" action={<button type="button" className="btn-secondary" onClick={onBack}>Back to fund home</button>} />
-      {current === undefined || status === undefined ? <p role="status">Loading the constitution…</p> : !document || !status ? (
-        <p>The constitution is unavailable.</p>
+      <PageHeader id="constitution-review-heading" title="Review the fund rules" action={<button type="button" className="btn-secondary" onClick={onBack}>Back to fund home</button>} />
+      {current === undefined || status === undefined ? <p role="status">Loading the fund rules…</p> : !document || !status ? (
+        <p>The fund rules are unavailable.</p>
       ) : (
         <>
           <ConstitutionText key={`review-${document.id}`} source={source} document={document} />

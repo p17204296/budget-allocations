@@ -8,10 +8,13 @@ import { londonDay } from "../../convex/lib/londonCalendar";
 import { dashboardGreeting, type DashboardAccount } from "./DashboardIdentity";
 import { FundRoleLabels } from "./FundRoles";
 import { claimStatusLabels } from "./FundDecisions";
+import { ClaimRequester } from "./FundClaims";
+import { FundSupportBreakdown } from "./FundSupportBreakdown";
 import { Card, EmptyState, Icon, PageHeader, SectionCard } from "./ui";
 import { amount, field, FundField, FundForm, pounds } from "./FundForm";
 
 type FundRef = { fundId: Id<"funds"> };
+const contributionMonth = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 type Report = NonNullable<FunctionReturnType<typeof api.fundReports.read>>;
 
 export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, onSetup }: FundRef & {
@@ -19,16 +22,17 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
   onRoles: () => void;
   onSetup?: () => void;
   name: string; onClaim: (id: Id<"fundClaims">) => void;
-  onPage: (page: "claims" | "review" | "contributions" | "reports" | "ledger" | "audit" | "loans") => void;
+  onPage: (page: "claims" | "review" | "contributions" | "reports" | "ledger" | "audit" | "loans" | "documents") => void;
 }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const home = useQuery(api.fundDashboard.home, { fundId, refreshKey });
   const arrears = usePaginatedQuery(api.fundDashboard.outstanding, { fundId }, { initialNumItems: 24 });
   const pendingVotes = usePaginatedQuery(api.fundDashboard.pendingVotes, { fundId, refreshKey }, { initialNumItems: 8 });
-  const outstanding = arrears.results[0];
+  const outstanding = arrears.results.slice(0, 3);
   const vote = pendingVotes.results[0];
-  const checkingAttention = (!outstanding && arrears.status !== "Exhausted") || (!vote && pendingVotes.status !== "Exhausted");
+  const checkingAttention = (!outstanding.length && arrears.status !== "Exhausted") || (!vote && pendingVotes.status !== "Exhausted");
   const viewer = home?.viewer;
+  const contributions = useQuery(api.fundContributions.summary, { fundId });
   const loanRules = useQuery(api.fundConstitution.rulesForDecisions, { fundId });
   const ownedLoans = usePaginatedQuery(api.fundLoans.list, { fundId }, { initialNumItems: 1 });
   useEffect(() => {
@@ -36,8 +40,8 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (!outstanding && arrears.status === "CanLoadMore") arrears.loadMore(24);
-  }, [arrears, outstanding]);
+    if (arrears.results.length < 3 && arrears.status === "CanLoadMore") arrears.loadMore(24);
+  }, [arrears]);
   useEffect(() => {
     if (!vote && pendingVotes.status === "CanLoadMore") pendingVotes.loadMore(8);
   }, [pendingVotes, vote]);
@@ -50,30 +54,51 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
       </button>
     </>} />
     {onSetup && loanRules === null && <SectionCard title="Set up your fund" bodyClassName="fund-card-body">
-      <p>Publish the fund’s constitution so your family can review and accept it when they join.</p>
-      <button type="button" className="btn-primary" onClick={onSetup}>Manage constitution</button>
+      <p>Publish the fund rules so your family can read and agree to them when they join.</p>
+      <button type="button" className="btn-primary" onClick={onSetup}>Manage fund rules</button>
     </SectionCard>}
-    {home === undefined ? <div className="planner-skeleton" role="status" aria-label="Opening fund balances"><div /><div /></div> : home && (
+    {home === undefined ? <div className="planner-skeleton" role="status" aria-label="Opening fund balances"><div /><div /></div> : home && (<>
+      <SectionCard title="Your next steps" className="fund-home-next" bodyClassName="fund-card-body">
+        <div className="fund-home-actions">
+          {home.needsAgreement && <button type="button" className="btn-primary" onClick={() => onPage("review")}>Review and agree to the rules</button>}
+          {vote && !home.needsAgreement && <button type="button" className="btn-primary" onClick={() => onClaim(vote)}>Review a claim to vote on</button>}
+          <button type="button" className={vote || home.needsAgreement ? "btn-secondary" : "btn-primary"} onClick={() => onPage("claims")}>
+            {home.canManageLedger ? "Review claims" : "Request help or view claims"}
+          </button>
+        </div>
+        <div className="fund-home-due">
+          {home.next && !outstanding.length ? <p>Your next contribution is <strong>{pounds(home.next.pence)}</strong> on {formatConstitutionDate(home.next.at)}.</p>
+            : !outstanding.length && !vote && !home.needsAgreement && <p>{checkingAttention ? "Checking for updates…" : "You’re up to date."}</p>}
+        </div>
+      </SectionCard>
+      {outstanding.length > 0 && <SectionCard title="Contributions you still owe" className="fund-home-arrears" bodyClassName="fund-card-body">
+        <dl className="fund-rule-lines">
+          {outstanding.map(({ month, pence }) => <div key={month}>
+            <dt>{contributionMonth.format(new Date(`${month}-01T12:00:00Z`))}</dt><dd>{pounds(pence)} left to pay</dd>
+          </div>)}
+        </dl>
+        <button type="button" className="btn-secondary" onClick={() => onPage("contributions")}>See all my contributions</button>
+      </SectionCard>}
       <div className="fund-home-grid">
         <div className="budget-groups">
           <section className="fund-balance-overview" aria-labelledby="fund-balances-heading">
             <div className="fund-balance-heading">
-              <h2 id="fund-balances-heading">Fund balances</h2>
+              <h2 id="fund-balances-heading">Money in the fund</h2>
               <Icon name="wallet" />
             </div>
-            <p className="fund-balance-label">Cash above the reserve</p>
+            <p className="fund-balance-label">Available to help members</p>
             <p className="fund-balance-value">{home.cashAboveReservePence == null ? "—" : pounds(home.cashAboveReservePence)}</p>
-            <p>{home.bankCheckNeeded ? "A treasurer needs to match the bank balance before new payouts can be authorised."
-              : "This cash is available before applying each claim’s constitution limits."}</p>
+            <p>{home.bankCheckNeeded ? "A treasurer needs to check the bank balance before the fund can send more money."
+              : "This is what’s left after keeping money in the pot and setting money aside for approved claims. Each claim still has its own limit."}</p>
             <dl className="fund-balance-figures">
-              <div><dt>Recorded bank cash</dt><dd>{home.cashPence === null ? "—" : pounds(home.cashPence)}</dd></div>
-              <div><dt>Set aside for claims</dt><dd>{pounds(home.reservedPence)}</dd></div>
-              <div><dt>Minimum reserve</dt><dd>{home.protectedReservePence == null ? "—" : pounds(home.protectedReservePence)}</dd></div>
+              <div><dt>Recorded bank balance</dt><dd>{home.cashPence === null ? "—" : pounds(home.cashPence)}</dd></div>
+              <div><dt>Promised to approved claims</dt><dd>{pounds(home.reservedPence)}</dd></div>
+              <div><dt>Amount to keep in the pot</dt><dd>{home.protectedReservePence == null ? "—" : pounds(home.protectedReservePence)}</dd></div>
             </dl>
             <details>
               <summary>Savings goal and bank checks</summary>
               <dl className="fund-balance-extra">
-                <div><dt>Expected balance from the schedule</dt><dd>{home.forecastPence === null ? "Awaiting opening balance" : pounds(home.forecastPence)}</dd></div>
+                <div><dt>Expected balance if scheduled payments are made</dt><dd>{home.forecastPence === null ? "Awaiting opening balance" : pounds(home.forecastPence)}</dd></div>
                 <div><dt>Last matched bank check</dt><dd>{home.lastMatchedDay ?? "No matched check yet"}</dd></div>
               </dl>
               {home.cashPence !== null && <div className="allocation-meter">
@@ -87,46 +112,40 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
           </section>
           <SectionCard title="Contributions this month" bodyClassName="fund-card-body">
             <dl className="fund-rule-lines">
-              <div><dt>Scheduled</dt><dd>{pounds(home.monthDuePence)}</dd></div>
-              <div><dt>Deposits recorded</dt><dd>{pounds(home.monthReceivedPence)}</dd></div>
+              <div><dt>Due this month</dt><dd>{pounds(home.monthDuePence)}</dd></div>
+              <div><dt>Money received this month</dt><dd>{pounds(home.monthReceivedPence)}</dd></div>
             </dl>
             <button type="button" className="btn-secondary" onClick={() => onPage("contributions")}>
-              {home.canManageLedger ? "Check member payments" : "See my contributions"}
+              {contributions?.canViewRoster ? "See who has paid" : "See my contributions"}
             </button>
           </SectionCard>
         </div>
         <div className="budget-groups">
-          <SectionCard title="What to do next" bodyClassName="fund-card-body fund-next-actions">
-            {vote && <button type="button" className="btn-secondary" onClick={() => onClaim(vote)}>Review a vote</button>}
-            {home.needsAgreement && <button type="button" className="btn-secondary" onClick={() => onPage("review")}>Review constitution</button>}
-            {outstanding && <p>Your contribution has {pounds(outstanding.pence)} outstanding for {outstanding.month}.</p>}
-            {home.next && <p>Next contribution is {pounds(home.next.pence)} on {formatConstitutionDate(home.next.at)}.</p>}
-            {!outstanding && !home.next && !vote && !home.needsAgreement && <p>{checkingAttention ? "Checking for updates…" : "You’re up to date."}</p>}
-            <button type="button" className="btn-secondary" onClick={() => onPage("claims")}>{home.canManageLedger ? "Open the claim queue" : "Request support or view claims"}</button>
-            {home.canManageLedger && <button type="button" className="btn-secondary" onClick={() => onPage("ledger")}>Record a receipt or bank check</button>}
-          </SectionCard>
           <SectionCard title="Recent claim activity" bodyClassName="fund-card-body">
             {!home.latest.length && <p>Member proposals and closed claims will appear here.</p>}
             {home.latest.length > 0 && <ul className="manager-list">{home.latest.map((item) => <li className="money-row" key={item.id}>
               <div className="money-row-main">
                 <span className="item-mark savings" />
-                <div className="min-w-0"><h3>{item.summary}</h3><p>{claimStatusLabels[item.status]}
+                <div className="min-w-0"><h3>{item.summary}</h3><ClaimRequester {...item} /><p>{claimStatusLabels[item.status]}
                   {item.paidPence !== undefined ? ` · ${pounds(item.paidPence)} on ${item.day}` : ""}</p></div>
               </div>
               <button type="button" className="btn-secondary" onClick={() => onClaim(item.id)}>Open claim</button>
             </li>)}</ul>}
-            <div className="fund-admin-actions">
+          </SectionCard>
+          <SectionCard title="Take care of the fund" bodyClassName="fund-card-body">
+            <div className="fund-home-actions">
+              <button type="button" className="btn-secondary" onClick={() => onPage("documents")}>Fund rules and documents</button>
+              {(loanRules?.allowLoans || ownedLoans.results.length > 0) && <button type="button" className="btn-secondary" onClick={() => onPage("loans")}>Loans and repayments</button>}
               <button type="button" className="btn-secondary" onClick={() => onPage("reports")}>Monthly reports</button>
-              {(loanRules?.allowLoans || ownedLoans.results.length > 0) && <button type="button" className="btn-secondary" onClick={() => onPage("loans")}>Loans</button>}
               {home.canManageLedger && <>
-                <button type="button" className="btn-secondary" onClick={() => onPage("ledger")}>Fund ledger</button>
-                <button type="button" className="btn-secondary" onClick={() => onPage("audit")}>Audit history</button>
+                <button type="button" className="btn-secondary" onClick={() => onPage("ledger")}>Record money in or check the bank balance</button>
+                <button type="button" className="btn-secondary" onClick={() => onPage("audit")}>Fund activity log</button>
               </>}
             </div>
           </SectionCard>
         </div>
       </div>
-    )}
+    </>)}
   </section>;
 }
 
@@ -202,8 +221,9 @@ export function FundLoans({ fundId, onHome }: FundRef & { onHome: () => void }) 
   }, []);
   const loans = usePaginatedQuery(api.fundLoans.list, { fundId, refreshDay: day }, { initialNumItems: 12 });
   return <section className="page-stack fund-contributions" aria-labelledby="loans-heading">
-    <PageHeader id="loans-heading" title="Loans" action={<button type="button" className="btn-secondary" onClick={onHome}>Back to fund home</button>} />
-    {!loans.results.length && <p>{loans.status === "LoadingFirstPage" ? "Loading loans…" : "No loan records available."}</p>}
+    <PageHeader id="loans-heading" title="Loans and repayments"
+      description="A gift is money a member keeps. An interest-free loan is money they pay back. This page tracks the money to pay back." action={<button type="button" className="btn-secondary" onClick={onHome}>Back to fund home</button>} />
+    {!loans.results.length && <p>{loans.status === "LoadingFirstPage" ? "Loading loans…" : "There are no loans to show. You’ll find gifts in the original claims."}</p>}
     {loans.results.map((loan) => <Loan key={loan.id} fundId={fundId} loan={loan} />)}
     {loans.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => loans.loadMore(12)}>More loans</button>}
   </section>;
@@ -214,23 +234,24 @@ function Loan({ fundId, loan }: FundRef & { loan: LoanItem }) {
   const history = usePaginatedQuery(api.fundLoans.history, { fundId, loanId: loan.id }, { initialNumItems: 8 });
   const record = useMutation(api.fundLoans.record);
   return <SectionCard title={loan.borrower} bodyClassName="fund-card-body">
-    <p>{pounds(loan.principalPence)} originally lent · {pounds(loan.outstandingPence)} outstanding</p>
+    <p className="fund-loan-remaining"><strong>{pounds(loan.outstandingPence)}</strong> left to pay back</p>
+    <FundSupportBreakdown totalPence={loan.supportPence} loanPence={loan.principalPence} />
     <p>{loan.terms}</p>
     {loan.installments.length > 0 && <details><summary>Repayment schedule</summary>
       <ul className="fund-admin-list">{loan.installments.map((item) => <li key={item.day}>
         <strong>{item.day} · {item.status}</strong><p>{pounds(item.amountPence)} scheduled · {pounds(item.remainingPence)} remaining</p>
       </li>)}</ul>
     </details>}
-    {loan.canRecord && loan.outstandingPence > 0 && <FundForm label="Record loan movement" submit={(data) => record({ fundId, loanId: loan.id,
+    {loan.canRecord && loan.outstandingPence > 0 && <FundForm label="Record a repayment or an agreed reduction" submit={(data) => record({ fundId, loanId: loan.id,
       day: field(data, "day"), amountPence: amount(data), kind: field(data, "kind") === "writeOff" ? "writeOff" : "repayment",
       reference: field(data, "reference"), expectedPence: loan.outstandingPence })}>
-      <label>Movement<select className="form-input" name="kind"><option value="repayment">Bank repayment</option><option value="writeOff">Agreed write-off</option></select></label>
-      <FundField name="day" label="Movement date" type="date" /><FundField name="pounds" label="Amount (£)" type="decimal" />
-      <FundField name="reference" label="Bank reference or write-off approval" />
+      <label>What happened?<select className="form-input" name="kind"><option value="repayment">Bank repayment</option><option value="writeOff">Family agreed to reduce the debt</option></select></label>
+      <FundField name="day" label="Date" type="date" /><FundField name="pounds" label="Amount (£)" type="decimal" />
+      <FundField name="reference" label="Bank reference or family approval" />
     </FundForm>}
     <ul className="fund-admin-list">{history.results.map((item) => <li key={item.id}>
-      <strong>{item.day} · {item.kind === "repayment" ? "Repaid" : "Written off"} {pounds(item.amountPence)}</strong><p>{item.reason}</p>
+      <strong>{item.day} · {item.kind === "repayment" ? "Repaid" : "Debt reduced by"} {pounds(item.amountPence)}</strong><p>{item.reason}</p>
     </li>)}</ul>
-    {history.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => history.loadMore(8)}>Earlier loan movements</button>}
+    {history.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => history.loadMore(8)}>Earlier activity</button>}
   </SectionCard>;
 }

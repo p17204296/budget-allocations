@@ -80,8 +80,8 @@ async function setup() {
 }
 
 describe("fund ledger", () => {
-  it("shows a treasurer which members paid towards the selected month", async () => {
-    const { admin, owner, voter, outsider, fundId, members, check } = await setup();
+  it("shares monthly payment status only with eligible members when the administrator enables it", async () => {
+    const { admin, owner, voter, outsider, second, fundId, members, check } = await setup();
     await check();
     const month = "2027-04";
     const ownerApril = (await owner.query(api.fundContributions.list, { fundId, paginationOpts: page })).page.find((obligation) => obligation.month === month);
@@ -99,6 +99,24 @@ describe("fund ledger", () => {
     for (const viewer of [owner, outsider]) {
       expect((await viewer.query(api.fundContributions.monthRoster, { ...args, payment: "all" })).page).toEqual([]);
     }
+    expect(await owner.query(api.fundContributions.summary, { fundId })).toMatchObject({ canViewRoster: false, paymentVisibility: "treasurers" });
+    for (const viewer of [owner, second, outsider]) {
+      await expect(viewer.mutation(api.fundContributions.setPaymentVisibility, { fundId, visibility: "members" })).rejects.toThrow(/administrator/i);
+    }
+    await admin.mutation(api.fundContributions.setPaymentVisibility, { fundId, visibility: "members" });
+    expect(await owner.query(api.fundContributions.summary, { fundId })).toMatchObject({ canViewRoster: true, canManage: false });
+    expect((await owner.query(api.fundContributions.monthRoster, { ...args, payment: "paid" })).page).toEqual([
+      { id: voterApril.id, membershipId: members.voter, name: "Fund member", duePence: 4000, paidPence: 4000 },
+    ]);
+    expect((await outsider.query(api.fundContributions.monthRoster, { ...args, payment: "all" })).page).toEqual([]);
+    expect((await owner.query(api.fundLedger.receipts, { fundId, paginationOpts: page })).page).toEqual([]);
+    expect((await owner.query(api.fundContributions.list, { fundId, membershipId: members.voter, paginationOpts: page })).page).toEqual([]);
+    await admin.mutation(api.fundMembership.change, { fundId, membershipId: members.voter, reason: "Synthetic suspension", change: { kind: "suspend" } });
+    expect((await voter.query(api.fundContributions.monthRoster, { ...args, payment: "all" })).page).toEqual([]);
+    expect((await owner.query(api.fundContributions.monthRoster, { ...args, payment: "paid" })).page).toEqual([]);
+    expect((await second.query(api.fundContributions.monthRoster, { ...args, payment: "paid" })).page).toHaveLength(1);
+    await admin.mutation(api.fundContributions.setPaymentVisibility, { fundId, visibility: "treasurers" });
+    expect((await owner.query(api.fundContributions.monthRoster, { ...args, payment: "all" })).page).toEqual([]);
   });
 
   it("uses the ledger closing date, allocates partial and late receipts, and preserves originals through a reversal", async () => {
@@ -260,10 +278,25 @@ describe("fund voting and payouts", () => {
   });
 
   it("filters active and past claims without exposing private draft data or private limits to voters", async () => {
-    const { owner, voter, admin, second, check, newClaim, openVote, fundId } = await setup();
+    const { owner, voter, admin, second, outsider, check, newClaim, openVote, fundId } = await setup();
     await check();
     const { ref: active } = await newClaim();
+    expect((await owner.query(api.fundDashboard.home, { fundId }))?.latest).toMatchObject([{ id: active.id, owner: true }]);
+    expect((await voter.query(api.fundDashboard.home, { fundId }))?.latest).toEqual([]);
+    expect((await admin.query(api.fundClaims.list, { fundId, paginationOpts: page, view: "review" })).page)
+      .toMatchObject([{ id: active.id, owner: false, claimant: "Synthetic member" }]);
     await openVote(active);
+    expect(await voter.query(api.fundDashboard.claim, active)).toMatchObject({ owner: false });
+    expect((await voter.query(api.fundDashboard.claim, active))?.claimant).toBeUndefined();
+    await expect(voter.mutation(api.fundClaims.setNameSharing, { ...active, shareRequesterName: true })).rejects.toThrow();
+    await owner.mutation(api.fundClaims.setNameSharing, { ...active, shareRequesterName: true });
+    expect(await voter.query(api.fundDashboard.claim, active)).toMatchObject({ claimant: "Synthetic member", owner: false });
+    expect(await outsider.query(api.fundDashboard.claim, active)).toBeNull();
+    expect((await voter.query(api.fundDashboard.home, { fundId }))?.latest).toMatchObject([{ id: active.id, claimant: "Synthetic member" }]);
+    expect((await voter.query(api.fundDashboard.claims, { fundId, paginationOpts: page })).page)
+      .toMatchObject([{ id: active.id, claimant: "Synthetic member" }]);
+    await owner.mutation(api.fundClaims.setNameSharing, { ...active, shareRequesterName: false });
+    expect((await voter.query(api.fundDashboard.claim, active))?.claimant).toBeUndefined();
     const ballot = await voter.query(api.fundVotes.detail, active);
     expect(ballot).toMatchObject({ amountPence: 8000, spending: { uncommittedPence: 60000, minimumReservePence: 50000, exception: false } });
     expect(ballot?.spending).not.toHaveProperty("memberRemaining");
@@ -307,18 +340,17 @@ describe("fund voting and payouts", () => {
         q.eq("membershipId", members.owner)).take(5);
       const original = obligations[0];
       if (!original) throw new Error("Missing opening obligation.");
-      for (const row of obligations.slice(1)) await ctx.db.patch("fundContributionObligations", row._id, { paidPence: row.amountPence });
+      for (const row of obligations.slice(1)) await ctx.db.patch("fundContributionObligations", row._id,
+        { paidPence: row.month === "2027-03" ? 1500 : row.amountPence });
       for (let index = 0; index < 24; index++) {
         const month = new Date(Date.UTC(2027, 4 + index, 1)).toISOString().slice(0, 7);
         await ctx.db.insert("fundContributionObligations", { fundId, membershipId: members.owner, month,
-          dueAt: Date.parse(month + "-01"), originalPence: 4000, amountPence: 4000, versionId: original.versionId, revision: 0, paidPence: 4000 });
+          dueAt: Date.parse(month + "-01"), originalPence: 4000, amountPence: 4000, versionId: original.versionId, revision: 0 });
       }
     });
     const arrearsArgs = { fundId, paginationOpts: { cursor: null, numItems: 24 } };
     const recent = await owner.query(api.fundDashboard.outstanding, arrearsArgs);
-    expect(recent.page).toEqual([]);
-    expect((await owner.query(api.fundDashboard.outstanding, { ...arrearsArgs,
-      paginationOpts: { ...arrearsArgs.paginationOpts, cursor: recent.continueCursor } })).page).toEqual([{ month: "2027-01", pence: 4000 }]);
+    expect(recent.page).toEqual([{ month: "2027-03", pence: 2500 }, { month: "2027-01", pence: 4000 }]);
     expect((await outsider.query(api.fundDashboard.outstanding, arrearsArgs)).page).toEqual([]);
   });
 
@@ -614,14 +646,21 @@ describe("fund voting and payouts", () => {
     await second.mutation(api.fundVotes.cast, { fundId, voteId, yes: true });
     const payout = await admin.query(api.fundPayouts.detail, ref);
     if (!payout) throw new Error("Expected a payout.");
+    const awaiting = { fundId, stage: "awaitingPayment" as const, paginationOpts: page };
+    expect((await owner.query(api.fundDashboard.claims, awaiting)).page.map(({ id }) => id)).toContain(ref.id);
     const action = { fundId, payoutId: payout.id };
     await admin.mutation(api.fundPayouts.prepare, { ...action, payee: "Synthetic payee" });
     await second.mutation(api.fundPayouts.authorise, { ...action, reviewedRevision: 1 });
     const proofId = await admin.action(api.fundClaimFiles.upload, { ...ref, filename: "synthetic-transfer.pdf", bytes, purpose: "transfer" });
     await admin.mutation(api.fundPayouts.recordTransfer, { ...action, proofId, day: "2027-04-10", reference: "synthetic-loan", amountPence: 8000 });
+    expect(await second.query(api.fundPayouts.detail, ref)).toMatchObject({
+      state: "sent", recordedProof: { id: proofId, filename: "synthetic-transfer.pdf", mimeType: "application/pdf" },
+    });
     await second.mutation(api.fundPayouts.confirm, { ...action, reviewedRevision: 1 });
+    expect(await owner.query(api.fundPayouts.detail, ref)).toMatchObject({ state: "paid", actualPence: 8000, loanPence: 6000 });
+    expect((await owner.query(api.fundDashboard.claims, awaiting)).page).toEqual([]);
     const loan = (await owner.query(api.fundLoans.list, { fundId, paginationOpts: page })).page[0];
-    expect(loan).toMatchObject({ principalPence: 6000, installments: [{ day: "2027-05-31" }, { day: "2027-06-30" }, { day: "2027-07-31" }] });
+    expect(loan).toMatchObject({ supportPence: 8000, principalPence: 6000, installments: [{ day: "2027-05-31" }, { day: "2027-06-30" }, { day: "2027-07-31" }] });
     const forecast = (await owner.query(api.fundDashboard.home, { fundId }))?.forecastPence;
     const payment = { fundId, loanId: loan.id, day: "2027-04-10", reference: "synthetic repayment", amountPence: 2500, kind: "repayment" as const, expectedPence: 6000 };
     await admin.mutation(api.fundLoans.record, payment);

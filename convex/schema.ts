@@ -5,7 +5,7 @@ import { scenarioFields, rowValidator, oneOffValidator } from "./scenarioValidat
 import { authTables } from "@convex-dev/auth/server";
 import { workspace } from "./workspaceValidators";
 import { feedbackPage } from "./feedbackValidators";
-import { fundRole, inviteDelivery, membershipStatus } from "./fundValidators";
+import { fundRole, inviteDelivery, membershipStatus, paymentVisibility } from "./fundValidators";
 import { agreementDeliveryStatus } from "./agreementValidators";
 import { constitutionDraftFields } from "./constitutionValidators";
 import { constitutionRules } from "./constitutionRules";
@@ -19,6 +19,7 @@ const applicationTables = {
     key: v.optional(v.string()),
     createdBy: v.optional(v.id("users")),
     ballotVisibility: v.optional(ballotVisibility),
+    paymentVisibility: v.optional(paymentVisibility),
   }).index("by_key", ["key"]).index("by_creator", ["createdBy"]),
   fundMemberships: defineTable({
     fundId: v.id("funds"),
@@ -186,6 +187,7 @@ const applicationTables = {
     fundId: v.id("funds"), claimantId: v.id("users"), status: claimStatus,
     sharedWithTreasurers: v.boolean(), revision: v.number(), details: claimDetails,
     submittedAt: v.optional(v.number()), versionId: v.optional(v.id("constitutionVersions")),
+    shareRequesterName: v.optional(v.boolean()),
     withdrawnAt: v.optional(v.number()),
     eventId: v.optional(v.id("fundClaims")), voteId: v.optional(v.id("fundVotes")), payoutId: v.optional(v.id("fundPayouts")),
     holdReason: v.optional(v.string()), publicSummary: v.optional(v.string()), publicAt: v.optional(v.number()),

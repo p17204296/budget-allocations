@@ -1,11 +1,12 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
-import { query } from "./_generated/server";
-import { claimCategory, claimStage, claimStatus, matchesClaimStage } from "./claimValidators";
+import type { Doc } from "./_generated/dataModel";
+import { query, type QueryCtx } from "./_generated/server";
+import { claimCategories, claimCategory, claimStage, claimStatus, matchesClaimStage } from "./claimValidators";
 import { proposedFundRules } from "./constitutionRules";
 import { fundRole, paginated } from "./fundValidators";
 import { getCurrentFundMember } from "./lib/fundAccess";
-import { constitutionConsent } from "./lib/constitutionConsent";
+import { constitutionConsent, fundMemberDisplayName } from "./lib/constitutionConsent";
 import { contributionMonth, contributionProgram, includedForMonth } from "./lib/contributionSchedule";
 import { cashPeriod, getAccount, needsBankCheck } from "./lib/fundLedger";
 import { londonMidnight, londonMonth, monthAfter } from "./lib/londonCalendar";
@@ -16,6 +17,13 @@ import { spendingTier } from "./lib/fundEligibility";
 const fund = { fundId: v.id("funds") };
 const empty = { page: [], continueCursor: "", isDone: true };
 const optionalMoney = v.union(v.number(), v.null());
+const requesterFields = { owner: v.boolean(), claimant: v.optional(v.string()) };
+
+async function requester(ctx: QueryCtx, claim: Doc<"fundClaims">, viewer: Doc<"fundMemberships">) {
+  const owner = claim.claimantId === viewer.userId;
+  const canSeeName = viewer.roles.includes("treasurer") || claim.shareRequesterName === true;
+  return { owner, claimant: !owner && canSeeName ? await fundMemberDisplayName(ctx, claim.fundId, claim.claimantId) ?? undefined : undefined };
+}
 
 export const home = query({
   args: { ...fund, refreshKey: v.optional(v.number()) },
@@ -27,16 +35,18 @@ export const home = query({
     month: v.string(), monthDuePence: v.number(), monthReceivedPence: v.number(), needsAgreement: v.boolean(),
     next: v.union(v.null(), v.object({ at: v.number(), pence: v.number() })),
     canManageLedger: v.boolean(),
-    latest: v.array(v.object({ id: v.id("fundClaims"), summary: v.string(), status: claimStatus, paidPence: v.optional(v.number()), day: v.optional(v.string()) })),
+    latest: v.array(v.object({ id: v.id("fundClaims"), summary: v.string(), status: claimStatus, ...requesterFields,
+      paidPence: v.optional(v.number()), day: v.optional(v.string()) })),
   })),
   handler: async (ctx, { fundId }) => {
     const member = await getCurrentFundMember(ctx, fundId);
     if (!member) return null;
     const now = Date.now();
     const month = londonMonth(now);
-    const [account, program, consent, recent, currentMonth, movements] = await Promise.all([
+    const [account, program, consent, recent, ownRecent, currentMonth, movements] = await Promise.all([
       getAccount(ctx, fundId), contributionProgram(ctx, fundId), constitutionConsent(ctx, fundId, member.userId, now),
       ctx.db.query("fundClaims").withIndex("by_fund_and_public_at", (q) => q.eq("fundId", fundId).gt("publicAt", 0)).order("desc").take(5),
+      ctx.db.query("fundClaims").withIndex("by_fund_and_claimant", (q) => q.eq("fundId", fundId).eq("claimantId", member.userId)).order("desc").take(6),
       contributionMonth(ctx, fundId, month), cashPeriod(ctx, fundId, "month", month),
     ]);
     const rules = consent.active?.rules ?? proposedFundRules;
@@ -47,6 +57,10 @@ export const home = query({
     const nextMonth = program && program.firstMonth > upcomingMonth ? program.firstMonth : upcomingMonth;
     const dueAt = londonMidnight(nextMonth + "-01");
     const upcomingVersion = program && await includedForMonth(ctx, member, nextMonth, dueAt) ? await currentConstitution(ctx, fundId, dueAt) : null;
+    const publicIds = new Set(recent.map((claim) => claim._id));
+    const activityAt = (claim: Doc<"fundClaims">) => claim.publicAt ?? claim.submittedAt ?? claim._creationTime;
+    const activity = [...recent, ...ownRecent.filter((claim) => claim.submittedAt && !publicIds.has(claim._id))]
+      .sort((left, right) => activityAt(right) - activityAt(left)).slice(0, 5);
     return {
       viewer: { roles: member.roles, agreementName: consent.acceptance?.fullName },
       forecastPence: account ? account.openingPence + scheduledPence - account.payoutPence : null,
@@ -58,9 +72,10 @@ export const home = query({
       needsAgreement: consent.needsAgreement,
       next: upcomingVersion ? { at: dueAt, pence: upcomingVersion.rules?.monthlyContributionPence ?? proposedFundRules.monthlyContributionPence } : null,
       canManageLedger: member.roles.includes("treasurer"),
-      latest: await Promise.all(recent.map(async (claim) => {
-        const payout = claim.payoutId ? await ctx.db.get("fundPayouts", claim.payoutId) : null;
-        return { id: claim._id, summary: claim.publicSummary ?? "Fund claim", status: claim.status,
+      latest: await Promise.all(activity.map(async (claim) => {
+        const [payout, name] = await Promise.all([claim.payoutId ? ctx.db.get("fundPayouts", claim.payoutId) : null, requester(ctx, claim, member)]);
+        const category = claim.details.category;
+        return { id: claim._id, summary: claim.publicSummary ?? (category ? claimCategories[category] : "Fund claim"), status: claim.status, ...name,
           paidPence: payout?.state === "paid" ? payout.actualPence ?? payout.amountPence : undefined, day: payout?.settledDay };
       })),
     };
@@ -73,10 +88,13 @@ export const outstanding = query({
   handler: async (ctx, { fundId, paginationOpts }) => {
     const member = await getCurrentFundMember(ctx, fundId);
     if (!member) return empty;
+    const month = londonMonth(Date.now());
     const obligations = await ctx.db.query("fundContributionObligations").withIndex("by_membership_and_month", (q) =>
-      q.eq("membershipId", member._id)).order("desc").paginate({ ...paginationOpts, maximumRowsRead: 24 });
-    const late = obligations.page.find((item) => item.amountPence > (item.paidPence ?? 0));
-    return { ...obligations, page: late ? [{ month: late.month, pence: late.amountPence - (late.paidPence ?? 0) }] : [] };
+      q.eq("membershipId", member._id).lte("month", month)).order("desc").paginate({ ...paginationOpts, maximumRowsRead: 24 });
+    return { ...obligations, page: obligations.page.flatMap((item) => {
+      const pence = item.amountPence - (item.paidPence ?? 0);
+      return pence > 0 ? [{ month: item.month, pence }] : [];
+    }) };
   },
 });
 
@@ -104,18 +122,20 @@ export const pendingVotes = query({
 export const claims = query({
   args: { ...fund, stage: v.optional(claimStage), paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({ id: v.id("fundClaims"), category: v.optional(claimCategory), summary: v.string(),
-    status: claimStatus, submittedAt: v.optional(v.number()), requestedPence: v.optional(v.number()),
+    status: claimStatus, ...requesterFields, submittedAt: v.optional(v.number()), requestedPence: v.optional(v.number()),
     approvedPence: v.optional(v.number()), paidPence: v.optional(v.number()), paidDay: v.optional(v.string()) })),
   handler: async (ctx, { fundId, stage, paginationOpts }) => {
-    if (!await getCurrentFundMember(ctx, fundId)) return empty;
+    const member = await getCurrentFundMember(ctx, fundId);
+    if (!member) return empty;
     const page = await ctx.db.query("fundClaims").withIndex("by_fund_and_public_at", (q) =>
       q.eq("fundId", fundId).gt("publicAt", 0)).order("desc").paginate({ ...paginationOpts, maximumRowsRead: 32 });
     return { ...page, page: await Promise.all(page.page.filter((claim) => matchesClaimStage(claim.status, stage)).map(async (claim) => {
-      const [vote, payout] = await Promise.all([
+      const [vote, payout, name] = await Promise.all([
         claim.voteId ? ctx.db.get("fundVotes", claim.voteId) : null, claim.payoutId ? ctx.db.get("fundPayouts", claim.payoutId) : null,
+        requester(ctx, claim, member),
       ]);
       return { id: claim._id, category: claim.details.category, summary: claim.publicSummary ?? "Fund claim",
-        status: claim.status, submittedAt: claim.submittedAt, requestedPence: claim.details.requestedPence,
+        status: claim.status, ...name, submittedAt: claim.submittedAt, requestedPence: claim.details.requestedPence,
         approvedPence: vote?.status === "passed" ? vote.amountPence : undefined,
         paidPence: payout?.state === "paid" ? payout.actualPence ?? payout.amountPence : undefined, paidDay: payout?.settledDay };
     })) };
@@ -140,15 +160,16 @@ export const audit = query({
 export const claim = query({
   args: { ...fund, id: v.string() },
   returns: v.union(v.null(), v.object({
-    id: v.id("fundClaims"), summary: v.string(), status: claimStatus, category: v.optional(claimCategory), paidPence: v.optional(v.number()), day: v.optional(v.string()),
+    id: v.id("fundClaims"), summary: v.string(), status: claimStatus, ...requesterFields, category: v.optional(claimCategory), paidPence: v.optional(v.number()), day: v.optional(v.string()),
   })),
   handler: async (ctx, { fundId, id }) => {
-    if (!await getCurrentFundMember(ctx, fundId)) return null;
+    const member = await getCurrentFundMember(ctx, fundId);
+    if (!member) return null;
     const claimId = ctx.db.normalizeId("fundClaims", id);
     const item = claimId && await ctx.db.get("fundClaims", claimId);
     if (!item || item.fundId !== fundId || !item.publicAt || !item.publicSummary) return null;
-    const payout = item.payoutId ? await ctx.db.get("fundPayouts", item.payoutId) : null;
-    return { id: item._id, summary: item.publicSummary, status: item.status, category: item.details.category,
+    const [payout, name] = await Promise.all([item.payoutId ? ctx.db.get("fundPayouts", item.payoutId) : null, requester(ctx, item, member)]);
+    return { id: item._id, summary: item.publicSummary, status: item.status, category: item.details.category, ...name,
       paidPence: payout?.state === "paid" ? payout.actualPence ?? payout.amountPence : undefined, day: payout?.settledDay };
   },
 });

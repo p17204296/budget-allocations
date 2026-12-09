@@ -10,14 +10,14 @@ export function FundImpact({ available, amount, reserve, recorded, snapshot = fa
   available: number; amount: number; reserve: number; recorded?: number; snapshot?: boolean;
 }) {
   return <div className="fund-impact">
-    <h3>{snapshot ? "Fund impact when voting opened" : "If this amount is paid"}</h3>
+    <h3>{snapshot ? "What the fund would have left at the start of voting" : "What the fund would have left"}</h3>
     <dl>
-      <div><dt>Uncommitted before</dt><dd>{pounds(available)}</dd></div>
-      <div><dt>Payout</dt><dd>{pounds(amount)}</dd></div>
-      <div><dt>Uncommitted after</dt><dd>{pounds(available - amount)}</dd></div>
+      <div><dt>Money before this payment</dt><dd>{pounds(available)}</dd></div>
+      <div><dt>Amount going to this claim</dt><dd>{pounds(amount)}</dd></div>
+      <div><dt>Money left after this payment</dt><dd>{pounds(available - amount)}</dd></div>
     </dl>
     {recorded !== undefined && <p>Recorded cash would move from {pounds(recorded)} to {pounds(recorded - amount)}.</p>}
-    <p>Uncommitted cash excludes amounts already set aside. The constitution requires a reserve of {pounds(reserve)}.</p>
+    <p>These figures already exclude money promised to other claims. At least {pounds(reserve)} must stay in the fund for future needs.</p>
   </div>;
 }
 
@@ -37,7 +37,7 @@ export function FundClaimGuidance({ limits, requested, draft = false, onUseMaxim
     <div className="fund-rule-result">
       <Icon name={tone === "ready" ? "check" : "shield"} />
       <div>
-        <p>Constitution version {limits.version}</p>
+        <p>Fund rules · Version {limits.version}</p>
         <h3>{heading}</h3>
       </div>
     </div>
@@ -56,14 +56,14 @@ export function FundClaimGuidance({ limits, requested, draft = false, onUseMaxim
       <FundImpact available={limits.cashBeforeCommitments - (limits.otherCommitments ?? 0)} amount={requested}
         reserve={limits.minimumReserve} recorded={limits.cashBeforeCommitments} />}
     <details className="fund-rule-breakdown">
-      <summary>How the constitution sets the limit</summary>
+      <summary>How the fund rules set the limit</summary>
       <dl className="fund-rule-lines">
         <div><dt>Share of the expense{limits.expenseSharePercent === undefined ? "" : ` (${limits.expenseSharePercent}%)`}</dt><dd>{pounds(limits.costShare)}</dd></div>
         <div><dt>Remaining allowance for this event</dt><dd>{pounds(limits.eventRemaining)}</dd></div>
         <div><dt>{draft ? "Your remaining allowance" : "Member’s remaining allowance"}</dt><dd>{pounds(limits.memberRemaining)}</dd></div>
-        <div><dt>Uncommitted cash above the reserve</dt><dd>{pounds(limits.cashAboveReserve)}</dd></div>
+        <div><dt>Cash available after keeping money in the pot</dt><dd>{pounds(limits.cashAboveReserve)}</dd></div>
       </dl>
-      <p>The lowest allowance sets the ceiling. Bank checks and other claims can change the figures before a vote.</p>
+      <p>The smallest of these amounts sets the limit. Bank checks and other claims can change the figures before a vote.</p>
     </details>
   </div>;
 }

@@ -25,6 +25,10 @@ export function latestPublication(ctx: QueryCtx, fundId: Id<"funds">) {
 export function constitutionDocumentFrom(row: Doc<"constitutionVersions">) {
   return {
     id: row._id, version: row.version, fundName: row.fundName, summary: row.summary, text: row.text, effectiveAt: row.effectiveAt,
+    rules: row.rules ? {
+      monthlyContributionPence: row.rules.monthlyContributionPence, waitingMonths: row.rules.waitingMonths,
+      costSharePercent: row.rules.costSharePercent, allowLoans: row.rules.allowLoans ?? false,
+    } : undefined,
   };
 }
 
