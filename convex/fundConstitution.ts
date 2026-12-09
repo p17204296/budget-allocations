@@ -192,7 +192,8 @@ export const acceptVersion = mutation({
     if (existing) return { kind: "accepted", acceptanceId: existing._id } as const;
     const name = validatedAgreementName(fullName, agreed);
     const previous = await latestAcceptance(ctx, fundId, user._id);
-    const verifiedEmail = user.email && normalizeEmail(user.email) === previous?.verifiedEmail ? previous.verifiedEmail : undefined;
+    const knownAddress = previous?.deliveryEmail ?? previous?.verifiedEmail;
+    const verifiedEmail = user.email && normalizeEmail(user.email) === knownAddress ? knownAddress : undefined;
     const acceptanceId = await recordAcceptance(ctx, version, membership._id, user._id, name, verifiedEmail, now);
     return { kind: "accepted", acceptanceId } as const;
   },
@@ -214,7 +215,8 @@ export const reactivate = mutation({
     const name = validatedAgreementName(fullName, agreed);
     const previous = await latestAcceptance(ctx, fundId, user._id);
     if (previous?.versionId !== versionId) {
-      const verifiedEmail = user.email && normalizeEmail(user.email) === previous?.verifiedEmail ? previous.verifiedEmail : undefined;
+      const knownAddress = previous?.deliveryEmail ?? previous?.verifiedEmail;
+      const verifiedEmail = user.email && normalizeEmail(user.email) === knownAddress ? knownAddress : undefined;
       await recordAcceptance(ctx, version, member._id, user._id, name, verifiedEmail, now);
     }
     await ctx.db.patch("fundMemberships", member._id, { status: "active", roles: [], changedAt: now, reactivation: undefined });

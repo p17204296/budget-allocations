@@ -1,6 +1,6 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import { inviteDelivery, paginated } from "./fundValidators";
 import { getFundAdministrator, requireFundAdministrator } from "./lib/fundAccess";
 import { inviteAccess, inviteVerification, isInviteOpen } from "./lib/fundInviteAccess";
@@ -13,6 +13,18 @@ const verificationLifetime = 30 * minute;
 const rateWindow = 60 * minute;
 const maxCodeRequests = 5;
 const maxCodeAttempts = 5;
+
+export async function recordCodeRequest(ctx: MutationCtx, email: string, now: number) {
+  const limit = await ctx.db.query("fundInviteCodeLimits").withIndex("by_email", (q) => q.eq("email", email)).unique();
+  const inWindow = limit && now - limit.windowStartedAt < rateWindow;
+  if (limit && (now - limit.lastRequestAt < minute || (inWindow && limit.requests >= maxCodeRequests))) return false;
+  const next = {
+    lastRequestAt: now, windowStartedAt: inWindow ? limit.windowStartedAt : now, requests: inWindow ? limit.requests + 1 : 1,
+  };
+  if (limit) await ctx.db.patch("fundInviteCodeLimits", limit._id, next);
+  else await ctx.db.insert("fundInviteCodeLimits", { email, ...next });
+  return true;
+}
 
 export const status = query({
   args: { token: v.string() },
@@ -135,14 +147,7 @@ export const prepareCode = internalMutation({
     const access = await inviteAccess(ctx, tokenDigest, now);
     if (access.kind !== "eligible" || (access.invite.verification && access.invite.verification.expiresAt > now)) return "unavailable";
     const { invite, userId } = access;
-    const limit = await ctx.db.query("fundInviteCodeLimits").withIndex("by_email", (q) => q.eq("email", invite.email)).unique();
-    const inWindow = limit && now - limit.windowStartedAt < rateWindow;
-    if (limit && (now - limit.lastRequestAt < minute || (inWindow && limit.requests >= maxCodeRequests))) return "limited";
-    const next = {
-      lastRequestAt: now, windowStartedAt: inWindow ? limit.windowStartedAt : now, requests: inWindow ? limit.requests + 1 : 1,
-    };
-    if (limit) await ctx.db.patch("fundInviteCodeLimits", limit._id, next);
-    else await ctx.db.insert("fundInviteCodeLimits", { email: invite.email, ...next });
+    if (!await recordCodeRequest(ctx, invite.email, now)) return "limited";
     await ctx.db.patch("fundInvites", invite._id, {
       challenge: { userId, digest: codeDigest, expiresAt: Math.min(invite.expiresAt, now + codeLifetime), attempts: 0 },
       verification: undefined,

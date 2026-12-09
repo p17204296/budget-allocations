@@ -43,6 +43,13 @@ export function needsBankCheck(account: Doc<"fundLedgerAccounts">, ageDays: numb
     Date.parse(londonDay(now)) - Date.parse(account.lastMatchedDay) > ageDays * dayMs;
 }
 
+export async function requiredBankCheckDay(ctx: QueryCtx, account: Doc<"fundLedgerAccounts">) {
+  if (!account.bankCheckNeeded || account.bankCheckRequiredThrough) return account.bankCheckRequiredThrough;
+  const latest = await ctx.db.query("fundLedgerEntries").withIndex("by_fund_and_day", (q) =>
+    q.eq("fundId", account.fundId)).order("desc").first();
+  return latest?.day;
+}
+
 export function audit(ctx: MutationCtx, fundId: Id<"funds">, actorId: Id<"users"> | undefined, action: string, resource: string, note?: string) {
   return ctx.db.insert("fundAuditEvents", { fundId, actorId, action, resource, note });
 }
@@ -91,9 +98,11 @@ export async function post(ctx: MutationCtx, account: Doc<"fundLedgerAccounts">,
   });
   const id = await ctx.db.insert("fundLedgerEntries", entry);
   await addPeriod(ctx, account.fundId, entry.day, { cashPence: cash, receivedPence: received, payoutPence: payout, reservedPence: 0 });
+  const datedOnOrBeforeMatched = account.lastMatchedDay !== undefined && entry.day <= account.lastMatchedDay;
   await ctx.db.patch("fundLedgerAccounts", account._id, {
     balancePence: totals.cashPence, receivedPence: totals.receivedPence, payoutPence: totals.payoutPence,
-    bankCheckNeeded: account.bankCheckNeeded || (account.lastMatchedDay !== undefined && entry.day <= account.lastMatchedDay),
+    bankCheckNeeded: account.bankCheckNeeded || datedOnOrBeforeMatched,
+    bankCheckRequiredThrough: !account.bankCheckNeeded && datedOnOrBeforeMatched ? account.lastMatchedDay : account.bankCheckRequiredThrough,
   });
   await audit(ctx, account.fundId, entry.actorId, entry.kind, id, entry.reason);
   return id;

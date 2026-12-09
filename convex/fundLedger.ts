@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { paginated } from "./fundValidators";
 import { getCurrentFundMember, requireFundTreasurer } from "./lib/fundAccess";
-import { audit, bankDay, bankReferenceAvailable, cashAt, getAccount, label, pence, post, requireAccount } from "./lib/fundLedger";
+import { audit, bankDay, bankReferenceAvailable, cashAt, getAccount, label, pence, post, requireAccount, requiredBankCheckDay } from "./lib/fundLedger";
 
 const fund = { fundId: v.id("funds") };
 const receiptRef = { ...fund, receiptId: v.id("fundReceipts") };
@@ -34,11 +34,15 @@ export const checkBank = mutation({
     if (day < (previous?.day ?? account.openingDay)) throw new ConvexError("Choose the date of the last bank check or a later closing date.");
     const { balancePence: ledgerPence } = await cashAt(ctx, account, day, now);
     const differencePence = bankPence - ledgerPence;
+    // Legacy accounts recorded the flag without the date of the discrepancy.
+    const requiredThrough = await requiredBankCheckDay(ctx, account);
+    const clearsCheck = differencePence === 0 && (!requiredThrough || day >= requiredThrough);
     if (previous?.day === day && previous.bankPence === bankPence && previous.ledgerPence === ledgerPence &&
         previous.reason === reference && previous.reviewerId === actor.userId && !account.bankCheckNeeded) return previous._id;
     const id = await ctx.db.insert("fundBankChecks", { fundId, day, ledgerPence, bankPence, differencePence, reviewerId: actor.userId, reason: reference });
     await ctx.db.patch("fundLedgerAccounts", account._id, {
-      lastCheckId: id, bankCheckNeeded: differencePence !== 0,
+      lastCheckId: id, bankCheckNeeded: !clearsCheck,
+      bankCheckRequiredThrough: clearsCheck ? undefined : requiredThrough && requiredThrough > day ? requiredThrough : day,
       lastMatchedDay: differencePence === 0 ? day : account.lastMatchedDay,
     });
     await audit(ctx, fundId, actor.userId, differencePence === 0 ? "bankMatched" : "bankDiscrepancy", id, reference);
@@ -65,6 +69,20 @@ async function applyAllocations(ctx: MutationCtx, receipt: Doc<"fundReceipts">, 
   if (items.length) await audit(ctx, receipt.fundId, actorId, "receiptAllocated", receipt._id);
 }
 
+async function postReceipt(ctx: MutationCtx, account: Doc<"fundLedgerAccounts">, entry: {
+  membershipId: Id<"fundMemberships">; day: string; amountPence: number; reference: string; actorId: Id<"users">;
+  referenceKey?: string; linkedId?: Id<"fundLedgerEntries">;
+}, allocations: { obligationId: Id<"fundContributionObligations">; amountPence: number }[]) {
+  const { amountPence, ...fields } = entry;
+  const entryId = await post(ctx, account, { ...fields, fundId: account.fundId, cashPence: amountPence, kind: "receipt" });
+  const receiptId = await ctx.db.insert("fundReceipts", { fundId: account.fundId, membershipId: entry.membershipId, entryId,
+    amountPence, unappliedPence: amountPence, classifiedPence: 0, reversed: false });
+  const receipt = await ctx.db.get("fundReceipts", receiptId);
+  if (!receipt) throw new Error("Receipt was not recorded.");
+  if (allocations.length) await applyAllocations(ctx, receipt, entry.actorId, allocations);
+  return receiptId;
+}
+
 export const recordReceipt = mutation({
   args: { ...fund, membershipId: v.id("fundMemberships"), day: v.string(), reference: v.string(), amountPence: v.number(), allocations: v.array(allocation) },
   returns: v.id("fundReceipts"),
@@ -76,13 +94,7 @@ export const recordReceipt = mutation({
     const bankRef = label(reference);
     const referenceKey = await bankReferenceAvailable(ctx, fundId, bankRef);
     if (!referenceKey) throw new ConvexError("This bank reference is already recorded.");
-    const entryId = await post(ctx, account, { fundId, day, cashPence: amountPence, kind: "receipt", actorId: actor.userId, reference: bankRef, referenceKey, membershipId });
-    const values = { fundId, membershipId, entryId, amountPence, unappliedPence: amountPence, classifiedPence: 0, reversed: false };
-    const receiptId = await ctx.db.insert("fundReceipts", values);
-    const receipt = await ctx.db.get("fundReceipts", receiptId);
-    if (!receipt) throw new Error("Receipt was not recorded.");
-    if (allocations.length) await applyAllocations(ctx, receipt, actor.userId, allocations);
-    return receiptId;
+    return postReceipt(ctx, account, { day, amountPence, actorId: actor.userId, reference: bankRef, referenceKey, membershipId }, allocations);
   },
 });
 
@@ -91,6 +103,27 @@ async function authorizedReceipt(ctx: MutationCtx, fundId: Id<"funds">, receiptI
   if (receipt?.fundId !== fundId) throw new ConvexError("Receipt unavailable.");
   return { actor, receipt };
 }
+
+export const replaceReceipt = mutation({
+  args: { ...receiptRef, membershipId: v.id("fundMemberships"), allocations: v.array(allocation) },
+  returns: v.id("fundReceipts"),
+  handler: async (ctx, { fundId, receiptId, membershipId, allocations }) => {
+    const { actor, receipt } = await authorizedReceipt(ctx, fundId, receiptId);
+    if (!receipt.reversed || receipt.replacedBy) throw new ConvexError("Choose a reversed receipt without a replacement.");
+    const [account, original, member, reversal] = await Promise.all([
+      requireAccount(ctx, fundId), ctx.db.get("fundLedgerEntries", receipt.entryId), ctx.db.get("fundMemberships", membershipId),
+      ctx.db.query("fundLedgerEntries").withIndex("by_linked_and_kind", (q) =>
+        q.eq("linkedId", receipt.entryId).eq("kind", "receiptReversal")).unique(),
+    ]);
+    if (member?.fundId !== fundId || original?.fundId !== fundId || reversal?.fundId !== fundId) throw new ConvexError("Receipt or member unavailable.");
+    // The original posting keeps its unique bank reference key for the whole chain.
+    const replacement = await postReceipt(ctx, account, { membershipId, day: reversal.day, amountPence: receipt.amountPence,
+      reference: original.reference, linkedId: original._id, actorId: actor.userId }, allocations);
+    await ctx.db.patch("fundReceipts", receiptId, { replacedBy: replacement });
+    await audit(ctx, fundId, actor.userId, "receiptReplaced", replacement);
+    return replacement;
+  },
+});
 
 export const allocate = mutation({
   args: { ...receiptRef, allocations: v.array(allocation), expectedUnappliedPence: v.number() }, returns: v.null(),
@@ -155,7 +188,7 @@ export const receipts = query({
   args: { ...fund, paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({ id: v.id("fundReceipts"), entryId: v.id("fundLedgerEntries"), name: v.string(),
     day: v.string(), reference: v.string(), amountPence: v.number(), unappliedPence: v.number(),
-    reversed: v.boolean(), membershipId: v.id("fundMemberships") })),
+    reversed: v.boolean(), replaced: v.boolean(), membershipId: v.id("fundMemberships") })),
   handler: async (ctx, { fundId, paginationOpts }) => {
     const actor = await getCurrentFundMember(ctx, fundId);
     if (!actor?.roles.includes("treasurer")) return empty;
@@ -164,7 +197,8 @@ export const receipts = query({
       const [entry, membership] = await Promise.all([ctx.db.get("fundLedgerEntries", receipt.entryId), ctx.db.get("fundMemberships", receipt.membershipId)]);
       const person = membership ? await ctx.db.get("users", membership.userId) : null;
       return { id: receipt._id, entryId: receipt.entryId, membershipId: receipt.membershipId, name: person?.name || person?.email || "Fund member",
-        day: entry?.day ?? "", reference: entry?.reference ?? "", amountPence: receipt.amountPence, unappliedPence: receipt.unappliedPence, reversed: receipt.reversed };
+        day: entry?.day ?? "", reference: entry?.reference ?? "", amountPence: receipt.amountPence, unappliedPence: receipt.unappliedPence,
+        reversed: receipt.reversed, replaced: !!receipt.replacedBy };
     })) };
   },
 });

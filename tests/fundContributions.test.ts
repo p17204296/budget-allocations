@@ -27,8 +27,8 @@ async function setup() {
   const invitee = signIn(inviteeId);
   const outsider = signIn(outsiderId);
   const fund = { key: "test-contributions", name: "Test Fund", shortName: "Fund", approvalReference: "Test bootstrap" };
-  const fundId = await t.mutation(internal.fundMembership.bootstrap, { ...fund, userId: adminId });
-  const otherFundId = await t.mutation(internal.fundMembership.bootstrap, { ...fund, key: "other-contributions", userId: outsiderId });
+  const fundId = await t.mutation(internal.fundMembership.bootstrap, { ...fund, userId: adminId, authorizedBy: adminId });
+  const otherFundId = await t.mutation(internal.fundMembership.bootstrap, { ...fund, key: "other-contributions", userId: outsiderId, authorizedBy: outsiderId });
   const initialVersion = await t.mutation(internal.fundConstitution.publish, {
     fundId, publishedBy: adminId, summary: "Test constitution", text: "Synthetic initial rules", approvalReference: "Test approval", effectiveAt: now,
   });
@@ -111,6 +111,35 @@ describe("monthly contribution scheduling", () => {
     expect(await admin.query(api.fundContributions.summary, { fundId })).toMatchObject({ scheduledPence: (35 + 36) * 4000, nextMonth: "2026-08" });
     expect((await admin.query(api.fundContributions.scheduleChanges, { fundId, membershipId, paginationOpts })).page)
       .toMatchObject([{ month: "2026-07", included: true }, { month: "2026-06", included: false }]);
+  });
+
+  it("keeps the first page's contribution rate after a constitution is published mid-run", async () => {
+    const { t, admin, fundId, adminMembershipId, start, flush } = await setup();
+    const version = await admin.mutation(api.fundConstitutionAdmin.save, { fundId, expected: null, data: {
+      summary: "Test rate change", text: "Synthetic rules", changes: "Raise monthly contributions",
+      effective: { kind: "date", day: "2026-05-28" }, rules: { ...proposedFundRules, monthlyContributionPence: 4325 }, requiresAgreement: false,
+    } });
+    const firstRules = await admin.mutation(api.fundConstitutionAdmin.publish, { fundId, expected: version, approvalReference: "Synthetic approval" });
+    const programId = await start();
+    const publisher = await t.run(async (ctx) => {
+      for (let index = 0; index < 34; index++) {
+        const userId = await ctx.db.insert("users", {});
+        await ctx.db.insert("fundMemberships", { fundId, userId, roles: [], status: "active" });
+      }
+      return (await ctx.db.get("fundMemberships", adminMembershipId))?.userId;
+    });
+    if (!publisher) throw new Error("Missing test publisher.");
+    vi.setSystemTime(Date.UTC(2026, 5, 5));
+    await t.mutation(internal.fundContributionScheduler.process, { programId });
+    await t.mutation(internal.fundConstitution.publish, {
+      fundId, publishedBy: publisher, summary: "Backdated test version", text: "Different rules",
+      approvalReference: "Synthetic approval", effectiveAt: Date.UTC(2026, 4, 31, 23),
+    });
+    await flush();
+    const rows = await t.run((ctx) => ctx.db.query("fundContributionObligations").withIndex("by_fund_and_month", (q) =>
+      q.eq("fundId", fundId).eq("month", "2026-06")).take(40));
+    expect(rows).toHaveLength(36);
+    expect(rows.every((row) => row.amountPence === 4325 && row.versionId === firstRules.id)).toBe(true);
   });
 
   it("applies a scoped correction with a revision check and leaves the original amount and audit intact", async () => {

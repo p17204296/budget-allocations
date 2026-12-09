@@ -42,6 +42,7 @@ const applicationTables = {
   fundContributionPrograms: defineTable({
     fundId: v.id("funds"), firstMonth: v.string(), nextMonth: v.string(), memberCursor: v.union(v.string(), v.null()),
     scheduledPence: v.number(), approvedBy: v.id("users"), approvalReference: v.string(),
+    monthRules: v.optional(v.object({ versionId: v.id("constitutionVersions"), ratePence: v.number() })),
   }).index("by_fund", ["fundId"]),
   fundContributionSchedules: defineTable({
     fundId: v.id("funds"), membershipId: v.id("fundMemberships"), month: v.string(), included: v.boolean(),
@@ -60,6 +61,7 @@ const applicationTables = {
     fundId: v.id("funds"), openingDay: v.string(), openingPence: v.number(), balancePence: v.number(),
     receivedPence: v.number(), payoutPence: v.number(), reservedPence: v.number(), bankCheckNeeded: v.boolean(),
     lastMatchedDay: v.optional(v.string()), lastCheckId: v.optional(v.id("fundBankChecks")), lastReportMonth: v.optional(v.string()),
+    bankCheckRequiredThrough: v.optional(v.string()),
   }).index("by_fund", ["fundId"]),
   fundLedgerEntries: defineTable({
     fundId: v.id("funds"), day: v.string(), cashPence: v.number(),
@@ -76,6 +78,7 @@ const applicationTables = {
   fundReceipts: defineTable({
     fundId: v.id("funds"), membershipId: v.id("fundMemberships"), entryId: v.id("fundLedgerEntries"),
     amountPence: v.number(), unappliedPence: v.number(), classifiedPence: v.number(), reversed: v.boolean(),
+    replacedBy: v.optional(v.id("fundReceipts")),
   }).index("by_fund", ["fundId"]),
   fundReceiptAllocations: defineTable({
     receiptId: v.id("fundReceipts"), obligationId: v.id("fundContributionObligations"),
@@ -94,11 +97,13 @@ const applicationTables = {
   fundMonthlyReports: defineTable({
     fundId: v.id("funds"), month: v.string(), duePence: v.number(), receivedPence: v.number(), payoutPence: v.number(),
     closingPence: v.number(), reservedPence: v.number(), bankCheckDay: v.optional(v.string()),
-  }).index("by_fund_and_month", ["fundId", "month"]),
+    recipientQueue: v.optional(v.object({ cursor: v.union(v.string(), v.null()) })), recipientsQueued: v.optional(v.boolean()),
+  }).index("by_fund_and_month", ["fundId", "month"]).index("by_recipient_queue", ["recipientQueue"]),
   fundReportEmails: defineTable({
     reportId: v.id("fundMonthlyReports"), membershipId: v.id("fundMemberships"), fundId: v.id("funds"),
     status: agreementDeliveryStatus, attempts: v.number(), nextAttemptAt: v.optional(v.number()),
     providerId: v.optional(v.string()), providerEventAt: v.optional(v.number()), firstAttemptAt: v.optional(v.number()), destination: v.optional(v.string()),
+    sender: v.optional(v.string()), reportUrl: v.optional(v.string()),
   }).index("by_report_and_member", ["reportId", "membershipId"]).index("by_report", ["reportId"])
     .index("by_status_and_due", ["status", "nextAttemptAt"]).index("by_provider", ["providerId"]),
   fundInvites: defineTable({
@@ -161,6 +166,8 @@ const applicationTables = {
     documentHash: v.string(),
     fullName: v.string(),
     verifiedEmail: v.optional(v.string()),
+    deliveryEmail: v.optional(v.string()),
+    deliveryChallenge: v.optional(v.object({ email: v.string(), salt: v.string(), digest: v.string(), expiresAt: v.number(), attempts: v.number() })),
     acceptedAt: v.number(),
   }).index("by_invitation", ["invitationId"])
     .index("by_fund", ["fundId"])
@@ -187,7 +194,9 @@ const applicationTables = {
   fundClaimEvidence: defineTable({
     claimId: v.id("fundClaims"), storageId: v.id("_storage"), filename: v.string(), mimeType: claimEvidenceType, digest: v.string(),
     purpose: v.optional(v.union(v.literal("voter"), v.literal("transfer"))),
-  }).index("by_claim", ["claimId"]).index("by_storage", ["storageId"]).index("by_claim_and_digest", ["claimId", "digest"]),
+    payoutId: v.optional(v.id("fundPayouts")), transferAttempt: v.optional(v.number()),
+  }).index("by_claim", ["claimId"]).index("by_storage", ["storageId"]).index("by_claim_and_digest", ["claimId", "digest"])
+    .index("by_claim_and_purpose", ["claimId", "purpose"]).index("by_payout_and_attempt", ["payoutId", "transferAttempt"]),
   fundClaimMessages: defineTable({
     claimId: v.id("fundClaims"), authorId: v.id("users"), kind: claimMessageKind, text: v.string(),
   }).index("by_claim", ["claimId"]),
@@ -198,7 +207,8 @@ const applicationTables = {
     limits: decisionLimits, exceptionReason: v.optional(v.string()), holdReason: v.optional(v.string()),
     ballotVisibility: v.optional(ballotVisibility),
     loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()), loanPlan: v.optional(loanPlan),
-  }).index("by_claim", ["claimId"]).index("by_fund_and_status", ["fundId", "status"]),
+  }).index("by_claim", ["claimId"]).index("by_fund_and_status", ["fundId", "status"])
+    .index("by_fund_status_and_close", ["fundId", "status", "closesAt"]),
   fundBallots: defineTable({
     fundId: v.id("funds"), voteId: v.id("fundVotes"), membershipId: v.id("fundMemberships"), userId: v.id("users"), yes: v.boolean(),
     voterName: v.optional(v.string()),
@@ -210,6 +220,7 @@ const applicationTables = {
     payee: v.optional(v.string()), transferDay: v.optional(v.string()), bankReference: v.optional(v.string()),
     bankReferenceKey: v.optional(v.string()), actualPence: v.optional(v.number()),
     proofId: v.optional(v.id("fundClaimEvidence")), entryId: v.optional(v.id("fundLedgerEntries")),
+    preparationRevision: v.optional(v.number()), transferAttempt: v.optional(v.number()), transferRevision: v.optional(v.number()),
   }).index("by_vote", ["voteId"]).index("by_event", ["eventId"])
     .index("by_fund_and_bank_reference", ["fundId", "bankReferenceKey"])
     .index("by_claimant_and_active", ["fundId", "claimantId", "active"])
@@ -244,6 +255,7 @@ const applicationTables = {
     attempts: v.optional(v.number()),
     firstSubmissionAt: v.optional(v.number()),
     sender: v.optional(v.string()),
+    destination: v.optional(v.string()),
     providerId: v.optional(v.string()),
     providerEventAt: v.optional(v.number()),
     requestedBy: v.optional(v.id("users")),

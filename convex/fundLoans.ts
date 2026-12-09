@@ -12,7 +12,7 @@ const movement = v.union(v.literal("repayment"), v.literal("writeOff"));
 const empty = { page: [], continueCursor: "", isDone: true };
 
 export const list = query({
-  args: { ...fund, paginationOpts: paginationOptsValidator },
+  args: { ...fund, paginationOpts: paginationOptsValidator, refreshDay: v.optional(v.string()) },
   returns: paginated(v.object({ id: v.id("fundLoans"), terms: v.string(), principalPence: v.number(),
     outstandingPence: v.number(), borrower: v.string(), canRecord: v.boolean(), installments: v.array(v.object({
       day: v.string(), amountPence: v.number(), remainingPence: v.number(), status: v.string(),
@@ -35,7 +35,7 @@ export const list = query({
         const covered = Math.min(applied, amountPence);
         applied -= covered;
         const remainingPence = amountPence - covered;
-        return { day, amountPence, remainingPence, status: remainingPence === 0 ? "Covered" : day < today ? "Late" : covered ? "Part paid" : "Scheduled" };
+        return { day, amountPence, remainingPence, status: remainingPence === 0 ? "Covered" : day < today ? "Late" : covered ? "Part covered" : "Scheduled" };
       }) : [];
       return { id: loan._id, terms: loan.terms, principalPence: loan.principalPence, outstandingPence: loan.outstandingPence,
         borrower: borrower?.name || borrower?.email || "Fund member", canRecord: treasurer && member.userId !== loan.borrowerId, installments };

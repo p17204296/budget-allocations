@@ -242,10 +242,10 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 
 .desktop-nav { display: none; }
 .mobile-nav { position: fixed; z-index: 40; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); left: 10px; display: grid; padding: 7px 5px; border: 1px solid rgba(255,255,255,.14); border-radius: 20px; background: rgba(23,56,47,.96); box-shadow: 0 18px 40px rgba(23,56,47,.28); backdrop-filter: blur(18px); }
-.mobile-nav button { position: relative; display: grid; min-width: 0; min-height: 55px; place-content: center; justify-items: center; gap: 4px; padding: 4px 2px; color: rgba(255,255,255,.55); border: 0; background: transparent; cursor: pointer; }
-.mobile-nav button::before { content: ""; position: absolute; top: -2px; width: 5px; height: 5px; border-radius: 50%; background: transparent; }
-.mobile-nav button.active { color: #fff; }
-.mobile-nav button.active::before { background: var(--coral); }
+.mobile-nav :is(button, a) { position: relative; display: grid; min-width: 0; min-height: 55px; place-content: center; justify-items: center; gap: 4px; padding: 4px 2px; color: rgba(255,255,255,.55); border: 0; background: transparent; cursor: pointer; }
+.mobile-nav :is(button, a)::before { content: ""; position: absolute; top: -2px; width: 5px; height: 5px; border-radius: 50%; background: transparent; }
+.mobile-nav :is(button, a).active { color: #fff; }
+.mobile-nav :is(button, a).active::before { background: var(--coral); }
 .mobile-nav svg { width: 20px; height: 20px; }
 .mobile-nav span { overflow: hidden; max-width: 100%; font-size: 9px; font-weight: 700; text-overflow: ellipsis; }
 .planner-content { animation: reveal .38s ease-out both; }
@@ -636,9 +636,9 @@ label small { color: var(--ink-soft); font-weight: 500; }
   .app-main { padding: 28px 34px 54px; }
   .planner-shell { display: grid; grid-template-columns: 200px minmax(0,1fr); gap: 30px; align-items: start; }
   .desktop-nav { position: sticky; top: 104px; display: grid; gap: 4px; padding: 9px; border: 1px solid var(--line); border-radius: 18px; background: rgba(255,253,248,.62); }
-  .desktop-nav button { display: flex; align-items: center; gap: 11px; min-height: 46px; padding: 0 13px; color: var(--ink-soft); border: 0; border-radius: 12px; background: transparent; font-size: 12px; font-weight: 700; cursor: pointer; transition: color .18s, background .18s, transform .18s; }
-  .desktop-nav button:hover { color: var(--ink); transform: translateX(2px); }
-  .desktop-nav button.active { color: white; background: var(--ink); }
+  .desktop-nav :is(button, a) { display: flex; align-items: center; gap: 11px; min-height: 46px; padding: 0 13px; color: var(--ink-soft); border: 0; border-radius: 12px; background: transparent; font-size: 12px; font-weight: 700; cursor: pointer; transition: color .18s, background .18s, transform .18s; }
+  .desktop-nav :is(button, a):hover { color: var(--ink); transform: translateX(2px); }
+  .desktop-nav :is(button, a).active { color: white; background: var(--ink); }
   .desktop-nav svg { width: 18px; }
   .mobile-nav { display: none; }
   .confirm-dialog { width: min(440px, calc(100vw - 40px)); inset: 0; margin: auto; }
@@ -775,7 +775,7 @@ label small { color: var(--ink-soft); font-weight: 500; }
   .scenario-switcher label { grid-column: 1 / -1; }
   .scenario-switcher .scenario-select { width: 100%; flex-basis: 100%; max-width: none; }
   .mobile-nav { right: 4px; left: 4px; padding-left: 2px; padding-right: 2px; }
-  .mobile-nav button { min-height: 55px; }
+  .mobile-nav :is(button, a) { min-height: 55px; }
 }
 @media (max-width: 420px) {
   .scenario-switcher .scenario-select { grid-column: 1 / -1; }

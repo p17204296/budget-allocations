@@ -8,6 +8,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { FundAgreementList } from "./FundDocuments";
 import { field, FundField, FundForm } from "./FundForm";
+import { SaveForm } from "./SaveForm";
 
 type Member = FunctionReturnType<typeof api.fundMembership.list>["page"][number];
 type Change = FunctionArgs<typeof api.fundMembership.change>["change"];
@@ -44,9 +45,9 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
 
   return (
     <div className="fund-administration">
-      <VotingPrivacy fundId={fundId} />
+      <VotingPrivacy fundId={fundId} canEdit />
       <SectionCard title="Invitations" id="fund-invitations-heading" bodyClassName="fund-card-body">
-        <form className="fund-form" onSubmit={(event) => {
+        <SaveForm className="fund-form" saveTitle="Invitation" saveLabel="Send invitation" saving={busy} inert={busy} onSubmit={(event) => {
           event.preventDefault();
           void updateInvitation(async () => {
             await send({ fundId, recipient: { email } });
@@ -58,7 +59,7 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
           <input id="fund-invitation-email" className="form-input" type="email" maxLength={254} required
             value={email} onChange={(event) => setEmail(event.target.value)} />
           <button type="submit" className="btn-primary" disabled={busy}>Send invitation</button>
-        </form>
+        </SaveForm>
         {inviteMessage && <p role="status">{inviteMessage}</p>}
         {inviteError && <p role="alert">{inviteError}</p>}
         {invitations.status === "LoadingFirstPage" ? <p role="status">Loading invitations…</p> : invitations.results.length === 0 && <p>No invitations yet.</p>}
@@ -111,12 +112,12 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
   );
 }
 
-function VotingPrivacy({ fundId }: { fundId: Id<"funds"> }) {
+export function VotingPrivacy({ fundId, canEdit = false }: { fundId: Id<"funds">; canEdit?: boolean }) {
   const visibility = useQuery(api.fundVotes.settings, { fundId });
   const setVisibility = useMutation(api.fundVotes.setVisibility);
   return <SectionCard title="Voting privacy" bodyClassName="fund-card-body">
-    <p>Choose how results are shared on future votes. Open and past votes keep the privacy setting they started with.</p>
-    {visibility ? <FundForm key={visibility} label="Save voting privacy" submit={async (data) => {
+    <p>{canEdit ? "Choose how results are shared on future votes. " : ""}Open and past votes keep the privacy setting they started with.</p>
+    {visibility && canEdit && <FundForm key={visibility} label="Save voting privacy" submit={async (data) => {
       const selected = field(data, "visibility");
       if (selected === "anonymous" || selected === "named") {
         await setVisibility({ fundId, visibility: selected });
@@ -128,7 +129,9 @@ function VotingPrivacy({ fundId }: { fundId: Id<"funds"> }) {
         <option value="named">Show voter names</option>
       </select></label>
       <p>Anonymous votes show totals only. Named votes show each voter’s name and choice to active fund members after voting closes.</p>
-    </FundForm> : visibility === undefined && <p role="status">Loading voting privacy…</p>}
+    </FundForm>}
+    {visibility && !canEdit && <p>New votes {visibility === "anonymous" ? "are anonymous." : "show voter names and choices to active members after voting closes."}</p>}
+    {visibility === undefined && <p role="status">Loading voting privacy…</p>}
   </SectionCard>;
 }
 
@@ -166,7 +169,9 @@ function MemberChangeForm({ member, onCancel, onSave }: {
     }
   }
   return (
-    <form className="fund-form" onSubmit={(event) => void submit(event)}>
+    <SaveForm className="fund-form" saveTitle="Membership changes"
+      saveLabel={action === "roles" ? "Save roles" : action === "suspend" ? "Suspend access" : "Remove access"}
+      saving={pending} inert={pending} onSubmit={(event) => void submit(event)}>
       <label>Membership action
         <select className="form-input" value={action} onChange={(event) => {
           const value = event.target.value;
@@ -196,6 +201,6 @@ function MemberChangeForm({ member, onCancel, onSave }: {
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-    </form>
+    </SaveForm>
   );
 }

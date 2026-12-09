@@ -81,7 +81,7 @@ function DraftFields({ initial, busy, onSave }: {
   const [tiers, setTiers] = useState(initial.rules.tiers.length);
   return (
     <SectionCard title="Draft version">
-      <SaveForm className="fund-form" saveTitle="Constitution draft" saveLabel="Save draft" saving={busy}
+      <SaveForm className="fund-form" saveTitle="Constitution draft" saveLabel="Save draft" saving={busy} inert={busy}
         onSubmit={(event) => { event.preventDefault(); onSave(event.currentTarget, tiers); }}>
         <label>Plain-English summary
           <textarea className="form-input" name="summary" rows={3} maxLength={4000} defaultValue={initial.summary} />

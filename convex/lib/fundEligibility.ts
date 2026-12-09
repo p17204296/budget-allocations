@@ -1,4 +1,3 @@
-import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { proposedFundRules } from "../constitutionRules";
@@ -22,16 +21,18 @@ export function yesThreshold(count: number, amount: number, exception: boolean, 
 async function netPaidAmounts(ctx: QueryCtx, payouts: Doc<"fundPayouts">[]) {
   const settled = new Map(payouts.filter((row) => row.state === "paid").map((row) => [row._id, row]));
   let correctionCount = 0;
-  return new Map(await Promise.all(Array.from(settled.values(), async (row) => {
+  const amounts = new Map<Id<"fundPayouts">, number>();
+  for (const row of settled.values()) {
     let net = row.actualPence ?? row.amountPence;
     const corrections = ctx.db.query("fundLedgerEntries").withIndex("by_payout_and_kind", (q) =>
       q.eq("payoutId", row._id).eq("kind", "payoutCorrection"));
     for await (const correction of corrections) {
-      if (++correctionCount > historyLimit) throw new ConvexError(historyLimitError);
+      if (++correctionCount > historyLimit) return null;
       net -= correction.cashPence;
     }
-    return [row._id, Math.max(0, net)] as const;
-  })));
+    amounts.set(row._id, Math.max(0, net));
+  }
+  return amounts;
 }
 
 export async function evaluateClaim(ctx: QueryCtx, claim: Doc<"fundClaims">, now: number, ownReservation?: Id<"fundPayouts">) {
@@ -51,24 +52,25 @@ export async function evaluateClaim(ctx: QueryCtx, claim: Doc<"fundClaims">, now
     ctx.db.query("fundPayouts").withIndex("by_claimant_and_active", (q) =>
       q.eq("fundId", fundId).eq("claimantId", claimantId).eq("active", true)).take(historyLimit + 1),
   ]);
-  if ([event, paid, reserved].some((list) => list.length > historyLimit)) throw new ConvexError(historyLimitError);
   const eventPayouts = event.filter((row) => row.active || row.state === "paid");
-  const netPaid = await netPaidAmounts(ctx, [...eventPayouts, ...paid].filter((row) => row._id !== ownReservation));
+  const netPaid = [event, paid, reserved].some((list) => list.length > historyLimit) ? null
+    : await netPaidAmounts(ctx, [...eventPayouts, ...paid].filter((row) => row._id !== ownReservation));
   const sum = (list: Doc<"fundPayouts">[]) => list.reduce((total, row) =>
-    total + (row._id === ownReservation ? 0 : netPaid.get(row._id) ?? row.amountPence), 0);
+    total + (row._id === ownReservation ? 0 : netPaid?.get(row._id) ?? row.amountPence), 0);
   const keepOwn = currentPayout?.active && currentPayout.claimId === claim._id ? currentPayout.amountPence : 0;
   const availableCash = Math.max(0, (account?.balancePence ?? 0) - (account?.reservedPence ?? 0) + keepOwn);
   const tier = [...rules.tiers].reverse().find((item) => availableCash >= item.startsAtPence);
   const minimumReserve = tier?.reservePence ?? 0;
   const cashAboveReserve = Math.max(0, availableCash - minimumReserve);
-  const eventRemaining = Math.max(0, (tier?.capPence ?? 0) - sum(eventPayouts));
-  const memberRemaining = Math.max(0, rules.rollingCapPence - sum(paid) - sum(reserved));
+  const eventRemaining = netPaid ? Math.max(0, (tier?.capPence ?? 0) - sum(eventPayouts)) : 0;
+  const memberRemaining = netPaid ? Math.max(0, rules.rollingCapPence - sum(paid) - sum(reserved)) : 0;
   const requested = claim.details.requestedPence ?? 0;
   const costShare = shareOf(claim.details.totalPence ?? 0, rules.costSharePercent);
   const category = claim.details.category;
   const early = !program || londonMonth(now) < calendarOffset(program.firstMonth + "-01", Math.min(rules.waitingMonths, 1200)).slice(0, 7);
   const exception = category === "jobLoss" || category === "urgentTravel" || category === "appliance" || category === "other" || early;
   const reasons: string[] = [];
+  if (!netPaid) reasons.push(historyLimitError);
   if (!category || category === "excluded") reasons.push("This expense category is excluded.");
   if (early && (!program || !rules.allowEarlyException)) reasons.push("The initial saving period has not ended.");
   if (!account || needsBankCheck(account, rules.bankCheckDays ?? 30, now)) reasons.push("Bank check needed.");

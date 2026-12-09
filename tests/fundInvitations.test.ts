@@ -36,9 +36,9 @@ async function setup() {
     guestId: await ctx.db.insert("users", { email: "invitee@example.test", isAnonymous: true }),
   }));
   const signedIn = (userId: Id<"users">) => t.withIdentity({ subject: `${userId}|session` });
-  const bootstrap = { key: "test-fund", name: "Test Fund", shortName: "Fund", approvalReference: "Test approval", userId: adminId };
+  const bootstrap = { key: "test-fund", name: "Test Fund", shortName: "Fund", approvalReference: "Test approval", userId: adminId, authorizedBy: adminId };
   const fundId = await t.mutation(internal.fundMembership.bootstrap, bootstrap);
-  const otherFundId = await t.mutation(internal.fundMembership.bootstrap, { ...bootstrap, key: "other-fund", userId: otherId });
+  const otherFundId = await t.mutation(internal.fundMembership.bootstrap, { ...bootstrap, key: "other-fund", userId: otherId, authorizedBy: otherId });
   const admin = signedIn(adminId);
   const invitee = signedIn(inviteeId);
   async function send(recipient: { email: string } | { replace: Id<"fundInvites"> } = { email: " INVITEE@example.test " }) {

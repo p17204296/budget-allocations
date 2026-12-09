@@ -13,7 +13,7 @@ import { ConfirmDialog, EmptyState, Icon, PageHeader } from "./components/ui";
 import { WorkspaceChooser, WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { FundInvitation } from "./components/FundInvitation";
 import { CreateFund } from "./components/CreateFund";
-import { FundAdministration } from "./components/FundAdministration";
+import { FundAdministration, VotingPrivacy } from "./components/FundAdministration";
 import { ConstitutionNotice, MemberConstitution, MemberConstitutionReview, MemberReactivation } from "./components/FundConstitution";
 import { ConstitutionEditor } from "./components/ConstitutionEditor";
 import { FundDocuments } from "./components/FundDocuments";
@@ -82,9 +82,11 @@ function AppShell() {
   const { navigate, busy } = useNavigationGuard();
   const manualFormPending = useManualFormPending();
   const [confirmDiscard, setConfirmDiscard] = useState<((discard: boolean) => void) | null>(null);
+  const confirmLeave = useCallback(async () => !manualFormPending ||
+    await new Promise<boolean>((resolve) => setConfirmDiscard(() => resolve)), [manualFormPending]);
   const navigateWorkspace = useCallback((action: () => void) => navigate(async () => {
-    if (!manualFormPending || await new Promise<boolean>((resolve) => setConfirmDiscard(() => resolve))) action();
-  }), [manualFormPending, navigate]);
+    if (await confirmLeave()) action();
+  }), [confirmLeave, navigate]);
   const { pathname, openPath } = useWorkspaceLocation(navigateWorkspace);
   const { isAuthenticated, isLoading: authLoading } = useConvexAuth();
   const workspaceTrigger = useRef<HTMLButtonElement>(null);
@@ -242,7 +244,7 @@ function AppShell() {
             {(showingBudget || currentFundId) && (
               <button type="button" className="feedback-button" onClick={() => setIsFeedbackOpen(true)} aria-label="Give feedback" title="Give feedback"><Icon name="feedback" /><span>Feedback</span></button>
             )}
-            <SignOutButton onSignOut={onSignOut} />
+            <SignOutButton onSignOut={onSignOut} confirmSignOut={confirmLeave} />
           </div>
         )}
         {isAuthenticated && <FeedbackDialog open={isFeedbackOpen} page={currentFundId ? "fund" : activeTab} onClose={() => setIsFeedbackOpen(false)} />}
@@ -312,8 +314,8 @@ function AppShell() {
       <ConfirmDialog
         open={confirmDiscard !== null}
         title="Discard unsaved changes?"
-        description="Switching workspaces will discard your unsaved edits."
-        confirmLabel="Discard and switch"
+        description="Continuing will discard your unsaved edits."
+        confirmLabel="Discard and continue"
         onConfirm={async () => { finishDiscard(true); }}
         onCancel={() => finishDiscard(false)}
       />
@@ -322,21 +324,25 @@ function AppShell() {
   );
 }
 
-type FundTab = "home" | "contributions" | "claims" | "documents";
+type FundTab = "home" | "contributions" | "claims" | "documents" | "settings";
 const fundTabs: WorkspaceTab<FundTab>[] = [
   { id: "home", label: "Home", icon: "overview" },
-  { id: "contributions", label: "Contributions", icon: "income" },
+  { id: "contributions", label: "Contributions", mobileLabel: "Contribute", icon: "income" },
   { id: "claims", label: "Claims", icon: "allocations" },
   { id: "documents", label: "Documents", icon: "document" },
+  { id: "settings", label: "Settings", icon: "settings" },
 ];
 
 function FundHome(props: ComponentProps<typeof FundPage>) {
-  const { page, resourceId, onHome, onOpenPage } = props;
+  const { fund, page, resourceId, onHome, onOpenPage } = props;
+  const root = workspacePath({ kind: "fund", fundId: fund.fundId });
   const activeTab: FundTab = page === "claims" ? "claims"
     : page === "contributions" || page === "ledger" ? "contributions"
-    : ["documents", "constitution", "review", "publish"].includes(page) ? "documents" : "home";
+    : ["settings", "manage", "publish", "roles", "audit"].includes(page) ? "settings"
+    : ["documents", "constitution", "review"].includes(page) ? "documents" : "home";
   return <div className="app-container">
     <WorkspaceLayout tabs={fundTabs} activeTab={activeTab} label="Fund sections" contentKey={`${page}/${resourceId ?? ""}`}
+      tabHref={(tab) => tab === "home" ? root : `${root}/${tab}`}
       onTabChange={(tab) => { if (tab === "home") onHome(); else onOpenPage(tab); }}>
       <FundPage {...props} />
     </WorkspaceLayout>
@@ -349,7 +355,7 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
   page: string;
   resourceId?: string;
   onHome: () => void;
-  onOpenPage: (...args: [page: "manage" | "constitution" | "documents" | "publish" | "claims" | "review" | "contributions" | "reports" | "ledger" | "audit" | "loans" | "roles"] |
+  onOpenPage: (...args: [page: "settings" | "constitution" | "documents" | "publish" | "claims" | "review" | "contributions" | "reports" | "ledger" | "audit" | "loans" | "roles"] |
     [page: "constitution", versionId: Id<"constitutionVersions">] | [page: "claims", claimId: Id<"fundClaims">] | [page: "reports", month: string]) => void;
 }) {
   const canManage = useQuery(api.fundMembership.canManage, { fundId: fund.fundId });
@@ -367,23 +373,27 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
   if (page === "audit") return <FundAudit fundId={fund.fundId} onHome={onHome} />;
   if (page === "loans") return <FundLoans fundId={fund.fundId} onHome={onHome} />;
   if (page === "roles") return <FundRoles fundId={fund.fundId} onHome={onHome} />;
-  if (page === "publish" && canManage) return <ConstitutionEditor fundId={fund.fundId} onBack={() => onOpenPage("manage")} />;
-  if (page === "manage" && canManage) return (
-    <section className="page-stack" aria-labelledby="manage-fund-heading">
-      <PageHeader id="manage-fund-heading" title="Manage fund" action={<div className="fund-admin-actions">
-        <button type="button" className="btn-secondary" onClick={() => onOpenPage("publish")}>Manage constitution</button>
-        <button type="button" className="btn-secondary" onClick={() => onOpenPage("audit")}>Audit history</button>
+  if (page === "publish" && canManage) return <ConstitutionEditor fundId={fund.fundId} onBack={() => onOpenPage("settings")} />;
+  if (page === "settings" || page === "manage") return (
+    <section className="page-stack" aria-labelledby="fund-settings-heading">
+      <PageHeader id="fund-settings-heading" title="Fund settings" description={fund.name} action={<div className="fund-admin-actions">
+        <button type="button" className="btn-secondary" onClick={() => onOpenPage("roles")}>Roles and members</button>
+        {canManage && <>
+          <button type="button" className="btn-secondary" onClick={() => onOpenPage("publish")}>Manage constitution</button>
+          <button type="button" className="btn-secondary" onClick={() => onOpenPage("audit")}>Audit history</button>
+        </>}
       </div>} />
-      <FundAdministration fundId={fund.fundId} />
+      {canManage === undefined && <p role="status">Loading fund settings…</p>}
+      {canManage && <FundAdministration fundId={fund.fundId} />}
+      {canManage === false && <VotingPrivacy fundId={fund.fundId} />}
     </section>
   );
   if (!page) return <FundOverview fundId={fund.fundId} name={fund.name} account={account} onClaim={(id) => onOpenPage("claims", id)} onPage={onOpenPage} onRoles={() => onOpenPage("roles")}
-    onManage={canManage ? () => onOpenPage("manage") : undefined}
     onSetup={canManage ? () => onOpenPage("publish") : undefined} />;
   return (
     <section className="page-stack" aria-labelledby="fund-home-title">
       <PageHeader id="fund-home-title" title={fund.name} />
-      {(page === "manage" || page === "publish") && canManage === undefined ? <p role="status">Checking access…</p> : (
+      {page === "publish" && canManage === undefined ? <p role="status">Checking access…</p> : (
         <div className="page-stack">
           <EmptyState title="Page unavailable" description="Open another section of the fund to continue." />
           <button type="button" className="btn-secondary" onClick={onHome}>Go to fund home</button>

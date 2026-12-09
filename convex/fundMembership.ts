@@ -20,6 +20,7 @@ async function createWithAdministrator(
   fund: Pick<Doc<"funds">, "name" | "shortName" | "key" | "createdBy">,
   userId: Id<"users">,
   reason: string,
+  actorId: Id<"users">,
 ) {
   const fundId = await ctx.db.insert("funds", fund);
   const at = Date.now();
@@ -28,7 +29,7 @@ async function createWithAdministrator(
     fundId, userId, status: after.status, roles: [...after.roles], changedAt: at,
   });
   await ctx.db.insert("fundMembershipEvents", {
-    fundId, membershipId, actorId: fund.createdBy, at, reason, after: { ...after, roles: [...after.roles] },
+    fundId, membershipId, actorId, at, reason, after: { ...after, roles: [...after.roles] },
   });
   return fundId;
 }
@@ -64,7 +65,7 @@ export const create = mutation({
     }
     if (await fundCreatedBy(ctx, user._id)) throw new ConvexError("You’ve already created a family support fund.");
 
-    const fundId = await createWithAdministrator(ctx, { name, shortName: name, createdBy: user._id }, user._id, "Created in Budget Allocations");
+    const fundId = await createWithAdministrator(ctx, { name, shortName: name, createdBy: user._id }, user._id, "Created in Budget Allocations", user._id);
     await audit(ctx, fundId, user._id, "fundCreated", fundId);
     await writeWorkspaceSetting(ctx, user._id, "lastWorkspace", { kind: "fund", fundId });
     return fundId;
@@ -72,9 +73,9 @@ export const create = mutation({
 });
 
 export const bootstrap = internalMutation({
-  args: { key: v.string(), name: v.string(), shortName: v.string(), userId: v.id("users"), approvalReference: v.string() },
+  args: { key: v.string(), name: v.string(), shortName: v.string(), userId: v.id("users"), authorizedBy: v.id("users"), approvalReference: v.string() },
   returns: v.id("funds"),
-  handler: async (ctx, { key, name, shortName, userId, approvalReference }) => {
+  handler: async (ctx, { key, name, shortName, userId, authorizedBy, approvalReference }) => {
     const reason = reasonText(approvalReference);
     name = name.trim();
     shortName = shortName.trim();
@@ -83,9 +84,11 @@ export const bootstrap = internalMutation({
     }
     const user = await ctx.db.get("users", userId);
     if (!user?.email || user.isAnonymous) throw new ConvexError("Select an existing regular account with an email address.");
+    const authorizer = await ctx.db.get("users", authorizedBy);
+    if (!authorizer || authorizer.isAnonymous) throw new ConvexError("Record the account that authorised the initial administrator.");
     const existing = await ctx.db.query("funds").withIndex("by_key", (q) => q.eq("key", key)).unique();
     if (existing) throw new ConvexError("This fund has already been set up.");
-    return await createWithAdministrator(ctx, { key, name, shortName }, userId, reason);
+    return await createWithAdministrator(ctx, { key, name, shortName }, userId, reason, authorizedBy);
   },
 });
 

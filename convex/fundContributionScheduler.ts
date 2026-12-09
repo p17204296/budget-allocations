@@ -28,9 +28,15 @@ export const process = internalMutation({
     if (!program || program.nextMonth > current) return null;
     const { fundId, nextMonth: month } = program;
     const dueAt = londonMidnight(`${month}-01`);
-    const version = await currentConstitution(ctx, fundId, dueAt);
-    if (!version) throw new Error("The contribution month has no effective constitution.");
-    const rate = version.rules?.monthlyContributionPence ?? proposedFundRules.monthlyContributionPence;
+    let monthRules = program.monthRules;
+    if (!monthRules) {
+      const existing = program.memberCursor && await ctx.db.query("fundContributionObligations")
+        .withIndex("by_fund_and_month", (q) => q.eq("fundId", fundId).eq("month", month)).first();
+      const version = existing ? await ctx.db.get("constitutionVersions", existing.versionId) : await currentConstitution(ctx, fundId, dueAt);
+      if (!version) throw new Error("The contribution month has no effective constitution.");
+      monthRules = { versionId: version._id, ratePence: version.rules?.monthlyContributionPence ?? proposedFundRules.monthlyContributionPence };
+    }
+    const { versionId, ratePence: rate } = monthRules;
     const page = await ctx.db.query("fundMemberships").withIndex("by_fund_and_user", (q) => q.eq("fundId", fundId))
       .paginate({ cursor: program.memberCursor, numItems: 32 });
     let scheduledPence = program.scheduledPence;
@@ -39,7 +45,7 @@ export const process = internalMutation({
       if (await contributionObligation(ctx, membership._id, month)) continue;
       scheduledPence += rate;
       await ctx.db.insert("fundContributionObligations", {
-        fundId, membershipId: membership._id, month, dueAt, originalPence: rate, amountPence: rate, versionId: version._id, revision: 0,
+        fundId, membershipId: membership._id, month, dueAt, originalPence: rate, amountPence: rate, versionId, revision: 0,
       });
     }
     if (!Number.isSafeInteger(scheduledPence)) throw new Error("The scheduled contribution total exceeds the supported amount.");
@@ -47,7 +53,7 @@ export const process = internalMutation({
     if (!await contributionMonth(ctx, fundId, month)) await ctx.db.insert("fundContributionMonths", { fundId, month, duePence: 0 });
     await updateContributionMonth(ctx, fundId, month, scheduledPence - program.scheduledPence);
     await ctx.db.patch("fundContributionPrograms", programId, {
-      nextMonth, memberCursor: page.isDone ? null : page.continueCursor, scheduledPence,
+      nextMonth, memberCursor: page.isDone ? null : page.continueCursor, scheduledPence, monthRules: page.isDone ? undefined : monthRules,
     });
     if (nextMonth <= current) await ctx.scheduler.runAfter(0, internal.fundContributionScheduler.process, { programId });
     return null;

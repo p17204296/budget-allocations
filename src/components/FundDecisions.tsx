@@ -211,6 +211,11 @@ export function ClaimAttachment({ fundId, id, file }: ClaimRef & { file: { id: I
 
 function PayoutView(args: ClaimRef) {
   const payout = useQuery(api.fundPayouts.detail, args);
+  if (!payout) return null;
+  return <PayoutActions key={`${payout.id}:${payout.transferAttempt}`} args={args} payout={payout} />;
+}
+
+function PayoutActions({ args, payout }: { args: ClaimRef; payout: Payout }) {
   const prepare = useMutation(api.fundPayouts.prepare);
   const reset = useMutation(api.fundPayouts.resetPreparation);
   const release = useMutation(api.fundPayouts.releaseForReview);
@@ -219,8 +224,8 @@ function PayoutView(args: ClaimRef) {
   const noTransfer = useMutation(api.fundPayouts.resolveNoTransfer);
   const record = useMutation(api.fundPayouts.recordTransfer);
   const confirm = useMutation(api.fundPayouts.confirm);
-  const [proof, setProof] = useState<Id<"fundClaimEvidence">>();
-  if (!payout) return null;
+  const [selectedProof, setProof] = useState<Id<"fundClaimEvidence">>();
+  const proof = payout.attemptProof.find((file) => file.id === selectedProof)?.id;
   const ref = { fundId: args.fundId, payoutId: payout.id };
   return <SectionCard title="Payout" bodyClassName="fund-card-body"><p>{payoutLabels[payout.state]} · {pounds(payout.actualPence ?? payout.amountPence)}</p>
     {payout.payee && <p>Payee {payout.payee}</p>}
@@ -232,7 +237,8 @@ function PayoutView(args: ClaimRef) {
           <FundField name="payee" label="Payee name used to check the transfer" />
         </FundForm>
       )}
-      {payout.state === "prepared" && !payout.isSender && <FundForm label="Authorise manual transfer" submit={() => authorise(ref)}>
+      {payout.state === "prepared" && !payout.isSender && <FundForm key={payout.preparationRevision} label="Authorise manual transfer"
+        submit={() => authorise({ ...ref, reviewedRevision: payout.preparationRevision })}>
         <p>Verify the payee, amount and approval before authorising the designated sender.</p>
         <ConfirmInput text="I checked the payee, amount and approved proposal." />
       </FundForm>}
@@ -246,6 +252,13 @@ function PayoutView(args: ClaimRef) {
       </details>}
       {((payout.state === "authorised" || payout.state === "uncertain") && payout.isSender || payout.canRecover) && <>
         <UploadDecisionFile {...args} purpose="transfer" onUploaded={setProof} />
+        {payout.attemptProof.length > 0 && <label>Transfer proof
+          <select className="form-input" value={proof ?? ""} onChange={(event) =>
+            setProof(payout.attemptProof.find((file) => file.id === event.target.value)?.id)}>
+            <option value="">Choose proof from this attempt</option>
+            {payout.attemptProof.map((file) => <option key={file.id} value={file.id}>{file.filename}</option>)}
+          </select>
+        </label>}
         {proof && <FundForm label="Record bank transfer" submit={(data) => record({ ...ref, proofId: proof, day: field(data, "day"),
           reference: field(data, "reference"), amountPence: amount(data) })}>
           <FundField name="day" label="Transfer date" type="date" /><FundField name="reference" label="Unique bank reference" />
@@ -257,13 +270,14 @@ function PayoutView(args: ClaimRef) {
           <FundField name="reason" label="What needs checking at the bank" />
         </FundForm>
       </details>}
-      {(payout.state === "sent" || (payout.state === "uncertain" && payout.proofId)) && !payout.isSender && (
-        <FundForm label="Confirm posted transfer" submit={(data) => confirm({ ...ref, discrepancyReason: field(data, "reason") || undefined })}>
+      {(payout.state === "sent" || (payout.state === "uncertain" && payout.proofId)) && !payout.isSender && !payout.isRecorder && (
+        <FundForm key={payout.transferRevision} label="Confirm posted transfer" submit={(data) =>
+          confirm({ ...ref, reviewedRevision: payout.transferRevision, discrepancyReason: field(data, "reason") || undefined })}>
           <ConfirmInput text="I verified the actual bank debit and the transfer evidence." />
           <FundField name="reason" label="If flagged, reason for recording the actual debit" optional />
         </FundForm>
       )}
-      {payout.state === "uncertain" && !payout.isSender && <FundForm label="Record that no transfer moved" submit={(data) => noTransfer({ ...ref, reason: field(data, "reason") })}>
+      {payout.state === "uncertain" && !payout.isSender && !payout.isRecorder && <FundForm label="Record that no transfer moved" submit={(data) => noTransfer({ ...ref, reason: field(data, "reason") })}>
         <ConfirmInput text="I checked the bank and verified that this transfer did not move." />
         <FundField name="reason" label="Bank check and resolution" />
       </FundForm>}

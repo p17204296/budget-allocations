@@ -30,6 +30,7 @@ beforeEach(() => {
   vi.setSystemTime(now);
   vi.stubEnv("RESEND_API_KEY", "mock-key");
   vi.stubEnv("AUTH_EMAIL_FROM", "Fund <sender@example.test>");
+  vi.stubEnv("FUND_EMAIL_TEST_RECIPIENTS", "member@example.test,new@example.test");
   vi.stubEnv("FUND_AGREEMENT_WEBHOOK_SECRET", `whsec_${secret.toString("base64")}`);
   mail.send.mockReset().mockResolvedValue({ error: null, data: { id: "test-provider-first" }, headers: null });
 });
@@ -49,8 +50,8 @@ async function setup() {
   const outsider = signIn(outsiderId);
   const peer = signIn(peerId);
   const bootstrap = { key: "test-fund", name: "Test Fund", shortName: "Fund", approvalReference: "Test approval" };
-  const fundId = await t.mutation(internal.fundMembership.bootstrap, { ...bootstrap, userId: adminId });
-  const otherFundId = await t.mutation(internal.fundMembership.bootstrap, { ...bootstrap, key: "other-fund", userId: outsiderId });
+  const fundId = await t.mutation(internal.fundMembership.bootstrap, { ...bootstrap, userId: adminId, authorizedBy: adminId });
+  const otherFundId = await t.mutation(internal.fundMembership.bootstrap, { ...bootstrap, key: "other-fund", userId: outsiderId, authorizedBy: outsiderId });
   const publish = (text: string, effectiveAt: number) => t.mutation(internal.fundConstitution.publish, {
     fundId, publishedBy: adminId, text, summary: "Test constitution", effectiveAt, approvalReference: "Test approval",
   });

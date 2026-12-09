@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import { providerDelivery } from "./agreementValidators";
-import { agreementMailReady, agreementRetryWindowMs, canEmailAgreement } from "./lib/agreementDelivery";
+import { agreementAttemptLimit, agreementDeliveryAddress, agreementMailReady, agreementRetryWindowMs } from "./lib/agreementDelivery";
 
 const minute = 60_000;
 const leaseMs = 15 * minute;
@@ -31,12 +31,13 @@ export const claim = internalMutation({
     const job = await ctx.db.get("fundAgreementEmails", id);
     const now = Date.now();
     if (!job || (job.status !== "pending" && job.status !== "sending") || (job.nextAttemptAt ?? 0) > now) return null;
-    if (job.firstSubmissionAt !== undefined && now - job.firstSubmissionAt >= agreementRetryWindowMs) {
-      await ctx.db.patch("fundAgreementEmails", id, { status: "reviewNeeded", nextAttemptAt: undefined });
+    if ((job.attempts ?? 0) >= agreementAttemptLimit || (job.firstSubmissionAt !== undefined && now - job.firstSubmissionAt >= agreementRetryWindowMs)) {
+      const status = job.firstSubmissionAt === undefined ? "failed" : "reviewNeeded";
+      await ctx.db.patch("fundAgreementEmails", id, { status, nextAttemptAt: undefined });
       return null;
     }
     const acceptance = await ctx.db.get("constitutionAcceptances", job.acceptanceId);
-    if (acceptance?.fundId !== job.fundId || !await canEmailAgreement(ctx, acceptance)) {
+    if (acceptance?.fundId !== job.fundId || !await agreementDeliveryAddress(ctx, acceptance)) {
       await ctx.db.patch("fundAgreementEmails", id, { status: "suppressed", nextAttemptAt: undefined });
       return null;
     }
@@ -58,13 +59,15 @@ export const beginSubmission = internalMutation({
       return null;
     }
     const acceptance = await ctx.db.get("constitutionAcceptances", job.acceptanceId);
-    if (acceptance?.fundId !== job.fundId || !acceptance.verifiedEmail || !await canEmailAgreement(ctx, acceptance)) {
+    const email = acceptance?.fundId === job.fundId ? await agreementDeliveryAddress(ctx, acceptance) : null;
+    const previousDestination = job.destination ?? (job.firstSubmissionAt !== undefined ? acceptance?.verifiedEmail : undefined);
+    if (!email || (previousDestination && previousDestination !== email)) {
       await ctx.db.patch("fundAgreementEmails", id, { status: "suppressed", nextAttemptAt: undefined });
       return null;
     }
     const sender = job.sender ?? configuredSender;
-    await ctx.db.patch("fundAgreementEmails", id, { firstSubmissionAt: job.firstSubmissionAt ?? now, sender });
-    return { email: acceptance.verifiedEmail, sender };
+    await ctx.db.patch("fundAgreementEmails", id, { firstSubmissionAt: job.firstSubmissionAt ?? now, sender, destination: email });
+    return { email, sender };
   },
 });
 
@@ -86,7 +89,7 @@ export const finish = internalMutation({
     const now = Date.now();
     const next = now + Math.min(60, 2 ** Math.min(attempt, 6)) * minute;
     const safeToRetry = job.firstSubmissionAt === undefined || next - job.firstSubmissionAt < agreementRetryWindowMs;
-    if (result.kind === "retryable" && attempt < 6 && safeToRetry) {
+    if (result.kind === "retryable" && attempt < agreementAttemptLimit && safeToRetry) {
       await ctx.db.patch("fundAgreementEmails", id, { status: "pending", nextAttemptAt: next });
     } else {
       await ctx.db.patch("fundAgreementEmails", id, {

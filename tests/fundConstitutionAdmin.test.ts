@@ -5,7 +5,7 @@ import type { FunctionArgs } from "convex/server";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { proposedFundRules } from "../convex/constitutionRules";
-import { digestSecret } from "../convex/lib/fundInviteSecrets";
+import { digestSecret, inviteCodeDigest } from "../convex/lib/fundInviteSecrets";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob("../convex/**/*.ts");
@@ -39,11 +39,11 @@ async function setup() {
   const [admin, member, other] = [signIn(accounts.admin), signIn(accounts.member), signIn(accounts.other)];
   const fundId = await t.mutation(internal.fundMembership.bootstrap, {
     key: "test-fund-constitution", name: "Test Fund", shortName: "Test fund",
-    approvalReference: "Bootstrap test", userId: accounts.admin,
+    approvalReference: "Bootstrap test", userId: accounts.admin, authorizedBy: accounts.admin,
   });
   const otherFundId = await t.mutation(internal.fundMembership.bootstrap, {
     key: "separate-fund", name: "Other fund", shortName: "Other fund",
-    approvalReference: "Bootstrap test", userId: accounts.other,
+    approvalReference: "Bootstrap test", userId: accounts.other, authorizedBy: accounts.other,
   });
   const initialVersion = await t.mutation(internal.fundConstitution.publish, {
     fundId, publishedBy: accounts.admin, effectiveAt: now - 1000, summary: "Initial summary",
@@ -157,7 +157,7 @@ describe("constitution administration", () => {
   });
 
   it("records a bootstrap member’s agreement without using an unverified address for email", async () => {
-    const { admin, t, fundId, publish } = await setup();
+    const { admin, t, fundId, publish, member } = await setup();
     const active = await publish();
     const result = await admin.mutation(api.fundConstitution.acceptVersion, {
       fundId, versionId: active.id, fullName: "Bootstrap Administrator", agreed: true,
@@ -168,9 +168,27 @@ describe("constitution administration", () => {
       expect(await ctx.db.query("fundAgreementEmails").withIndex("by_acceptance",
         (q) => q.eq("acceptanceId", result.acceptanceId)).unique()).toMatchObject({ status: "suppressed" });
     });
-    await expect(admin.action(api.fundConstitutionPdf.downloadAgreement, {
-      fundId, acceptanceId: result.acceptanceId,
-    })).resolves.toMatchObject({ filename: "fund-agreement-v2.pdf" });
+    const agreement = { fundId, acceptanceId: result.acceptanceId };
+    const pdf = await admin.action(api.fundConstitutionPdf.downloadAgreement, agreement);
+    expect(pdf.filename).toBe("fund-agreement-v2.pdf");
+    vi.stubEnv("FUND_EMAIL_TEST_RECIPIENTS", "fixture-admin@example.test");
+    const salt = "synthetic-salt";
+    const code = "01234567";
+    const request = { ...agreement, salt, digest: inviteCodeDigest(salt, code) };
+    await expect(member.mutation(internal.fundAgreements.prepareDeliveryCode, request)).rejects.toThrow(/unavailable/);
+    expect(await admin.mutation(internal.fundAgreements.prepareDeliveryCode, request)).toBe("fixture-admin@example.test");
+    await expect(admin.mutation(internal.fundAgreements.prepareDeliveryCode, request)).rejects.toThrow(/Wait/);
+    expect(await member.mutation(api.fundAgreements.verifyDeliveryCode, { ...agreement, code })).toBe(false);
+    expect(await admin.mutation(api.fundAgreements.verifyDeliveryCode, { ...agreement, code: "12345678" })).toBe(false);
+    expect(await admin.mutation(api.fundAgreements.verifyDeliveryCode, { ...agreement, code })).toBe(true);
+    expect(await admin.mutation(api.fundAgreements.verifyDeliveryCode, { ...agreement, code })).toBe(false);
+    expect(await admin.action(api.fundConstitutionPdf.downloadAgreement, agreement)).toEqual(pdf);
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get("constitutionAcceptances", agreement.acceptanceId)).toMatchObject({ deliveryEmail: "fixture-admin@example.test" });
+      const emails = await ctx.db.query("fundAgreementEmails").withIndex("by_acceptance",
+        (q) => q.eq("acceptanceId", agreement.acceptanceId)).order("desc").take(2);
+      expect(emails.map(({ status }) => status)).toEqual(["pending", "suppressed"]);
+    });
   });
 });
 

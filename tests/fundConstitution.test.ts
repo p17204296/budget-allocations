@@ -28,9 +28,9 @@ async function setup() {
     guestId: await ctx.db.insert("users", { email: "recipient@example.test", isAnonymous: true }),
     anotherAdminId: await ctx.db.insert("users", { email: "outside-admin@example.test" }),
   }));
-  const bootstrap = { key: "development-fund", name: "Test Fund", shortName: "Fund", approvalReference: "Test approval", userId: adminId };
+  const bootstrap = { key: "development-fund", name: "Test Fund", shortName: "Fund", approvalReference: "Test approval", userId: adminId, authorizedBy: adminId };
   const fundId = await t.mutation(internal.fundMembership.bootstrap, bootstrap);
-  const elsewhere = await t.mutation(internal.fundMembership.bootstrap, { ...bootstrap, key: "elsewhere-fund", userId: anotherAdminId });
+  const elsewhere = await t.mutation(internal.fundMembership.bootstrap, { ...bootstrap, key: "elsewhere-fund", userId: anotherAdminId, authorizedBy: anotherAdminId });
   const inviteId = await t.run((ctx) => ctx.db.insert("fundInvites", {
     fundId, email: "recipient@example.test", tokenDigest: digestSecret(token), createdBy: adminId,
     expiresAt: now + 3600_000, delivery: "sent",

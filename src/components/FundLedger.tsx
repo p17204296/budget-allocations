@@ -62,29 +62,39 @@ function BankChecks({ fundId }: FundRef) {
   </SectionCard>;
 }
 
-function ReceiveContribution({ fundId }: FundRef) {
+function ReceiveContribution({ fundId, replacement }: FundRef & { replacement?: Receipt }) {
   const members = usePaginatedQuery(api.fundContributions.members, { fundId }, { initialNumItems: 24 });
   const [membershipId, select] = useState<Id<"fundMemberships">>();
-  return <SectionCard title="Record money received" bodyClassName="fund-card-body">
+  const fields = <>
     <label>Member<select className="form-input" value={membershipId ?? ""} onChange={(event) => {
       select(members.results.find((item) => item.id === event.target.value)?.id);
     }}>
       <option value="">Choose a member</option>{members.results.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
     </select></label>
     {members.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => members.loadMore(24)}>More members</button>}
-    {membershipId && <RecordReceipt key={membershipId} fundId={fundId} membershipId={membershipId} />}
-  </SectionCard>;
+    {membershipId && <RecordReceipt key={membershipId} fundId={fundId} membershipId={membershipId} replacement={replacement} />}
+  </>;
+  return replacement ? <details><summary>Post a linked replacement</summary>
+    <p>Choose the member for the original payment of {pounds(replacement.amountPence)}.</p>
+    {fields}
+  </details> : <SectionCard title="Record money received" bodyClassName="fund-card-body">{fields}</SectionCard>;
 }
 
-function RecordReceipt({ fundId, membershipId }: FundRef & { membershipId: Id<"fundMemberships"> }) {
+function RecordReceipt({ fundId, membershipId, replacement }: FundRef & { membershipId: Id<"fundMemberships">; replacement?: Receipt }) {
   const record = useMutation(api.fundLedger.recordReceipt);
+  const replace = useMutation(api.fundLedger.replaceReceipt);
   const obligations = usePaginatedQuery(api.fundContributions.list, { fundId, membershipId }, { initialNumItems: 12 });
   return <>
-    <FundForm label="Post receipt" submit={(data) => record({ fundId, membershipId, day: field(data, "day"),
-      amountPence: amount(data), reference: field(data, "reference"), allocations: readAllocations(data, obligations.results) })}>
-      <FundField name="day" label="Date received" type="date" />
-      <FundField name="pounds" label="Amount received (£)" type="decimal" />
-      <FundField name="reference" label="Unique bank reference" />
+    <FundForm label={replacement ? "Post replacement" : "Post receipt"} submit={(data) => {
+      const allocations = readAllocations(data, obligations.results);
+      return replacement ? replace({ fundId, membershipId, receiptId: replacement.id, allocations })
+        : record({ fundId, membershipId, day: field(data, "day"), amountPence: amount(data), reference: field(data, "reference"), allocations });
+    }}>
+      {!replacement && <>
+        <FundField name="day" label="Date received" type="date" />
+        <FundField name="pounds" label="Amount received (£)" type="decimal" />
+        <FundField name="reference" label="Unique bank reference" />
+      </>}
       <Allocations obligations={obligations.results} />
     </FundForm>
     {obligations.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => obligations.loadMore(12)}>Older obligations</button>}
@@ -99,7 +109,8 @@ function Receipts({ fundId }: FundRef) {
     <ul className="fund-admin-list">{receipts.results.map((receipt) => <li key={receipt.id}>
       <strong>{receipt.name} · {pounds(receipt.amountPence)}</strong>
       <p>{receipt.day} · {receipt.reference}</p>
-      <p>{receipt.reversed ? "Reversed" : `${pounds(receipt.unappliedPence)} unallocated`}</p>
+      <p>{receipt.replaced ? "Reversed and replaced" : receipt.reversed ? "Reversed" : `${pounds(receipt.unappliedPence)} unallocated`}</p>
+      {receipt.reversed && !receipt.replaced && <ReceiveContribution fundId={fundId} replacement={receipt} />}
       {!receipt.reversed && <button type="button" className="btn-secondary" aria-expanded={open === receipt.id}
         onClick={() => setOpen(open === receipt.id ? null : receipt.id)}>Manage receipt</button>}
       {open === receipt.id && !receipt.reversed && <ReceiptActions fundId={fundId} receipt={receipt} />}

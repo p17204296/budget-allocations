@@ -39,7 +39,7 @@ export function FundForm({ label, submit, children }: {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  return <SaveForm className="fund-form" saveTitle={label} saveLabel={label} saving={busy}
+  return <SaveForm className="fund-form" saveTitle={label} saveLabel={label} saving={busy} inert={busy}
     onSubmit={(event) => {
       event.preventDefault();
       if (busy) return;

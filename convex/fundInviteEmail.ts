@@ -68,3 +68,18 @@ export const requestCode = action({
     return null;
   },
 });
+
+export const requestAgreementCode = action({
+  args: { fundId: v.id("funds"), acceptanceId: v.id("constitutionAcceptances") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { client, from } = getSender();
+    const code = generateRandomString({ read: (bytes) => { crypto.getRandomValues(bytes); } }, "0123456789", 8);
+    const salt = newInviteToken();
+    const email = await ctx.runMutation(internal.fundAgreements.prepareDeliveryCode, { ...args, salt, digest: inviteCodeDigest(salt, code) });
+    const { error } = await client.emails.send({ from, to: [email], subject: "Verify your agreement delivery address",
+      text: `Your code is ${code}. It expires in 10 minutes. If you didn’t request it, you can ignore this email.` });
+    if (error) throw new ConvexError("The code couldn’t be sent. You can request another shortly.");
+    return null;
+  },
+});

@@ -187,7 +187,7 @@ function ContributionForm({ title, label, success, children, submit, disabled }:
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState("");
   return (
-    <SaveForm className="fund-form" saveTitle={title} saveLabel={label} saving={state === "saving"} onSubmit={(event) => {
+    <SaveForm className="fund-form" saveTitle={title} saveLabel={label} saving={state === "saving"} inert={state === "saving"} onSubmit={(event) => {
       event.preventDefault();
       if (disabled || state === "saving") return;
       const form = event.currentTarget;

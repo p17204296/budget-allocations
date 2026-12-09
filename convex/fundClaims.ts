@@ -1,5 +1,5 @@
 import { paginationOptsValidator } from "convex/server";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { claimCategory, claimDetails, claimEvidenceLimit, claimEvidencePurpose, claimEvidenceType, claimMessageKind, claimRef, claimStatus, type ClaimDetails } from "./claimValidators";
@@ -49,8 +49,9 @@ export const read = query({
     const access = normalId && await claimAccess(ctx, { fundId, id: normalId });
     if (!access) return null;
     const { claim, owner } = access;
-    const [files, claimant] = await Promise.all([
-      ctx.db.query("fundClaimEvidence").withIndex("by_claim", (q) => q.eq("claimId", claim._id)).take(claimEvidenceLimit * 3),
+    const [expenseFiles, voterFiles, claimant] = await Promise.all([
+      ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", undefined)).take(claimEvidenceLimit),
+      ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", "voter")).take(claimEvidenceLimit),
       owner ? undefined : latestAcceptance(ctx, fundId, claim.claimantId),
     ]);
     const claimantName = !owner && !claimant ? await ctx.db.get("users", claim.claimantId) : undefined;
@@ -58,8 +59,19 @@ export const read = query({
       id: claim._id, owner, status: claim.status, revision: claim.revision, details: claim.details,
       sharedWithTreasurers: claim.sharedWithTreasurers, submittedAt: claim.submittedAt, evidenceMaxMb: claimEvidenceMaxMb(),
       claimant: claimant?.fullName ?? claimantName?.name ?? claimantName?.email,
-      evidence: files.map((file) => ({ id: file._id, filename: file.filename, mimeType: file.mimeType, purpose: file.purpose })),
+      evidence: [...expenseFiles, ...voterFiles].map((file) => ({ id: file._id, filename: file.filename, mimeType: file.mimeType, purpose: file.purpose })),
     };
+  },
+});
+
+export const transferEvidence = query({
+  args: { ...claimRef, paginationOpts: paginationOptsValidator },
+  returns: paginated(v.object({ id: v.id("fundClaimEvidence"), filename: v.string(), mimeType: claimEvidenceType })),
+  handler: async (ctx, { paginationOpts, ...args }) => {
+    if (!await claimAccess(ctx, args)) return { page: [], isDone: true, continueCursor: "" };
+    const page = await ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) =>
+      q.eq("claimId", args.id).eq("purpose", "transfer")).order("desc").paginate(paginationOpts);
+    return { ...page, page: page.page.map(({ _id: id, filename, mimeType }) => ({ id, filename, mimeType })) };
   },
 });
 
@@ -126,7 +138,8 @@ export const submit = mutation({
     const { category, expenseDate, description, requestedPence, totalPence } = claim.details;
     if (!category || !expenseDate || !description || !totalPence || !requestedPence) throw new ConvexError("Complete all claim details before submitting.");
     if (requestedPence > totalPence) throw new ConvexError("The amount requested cannot exceed the total cost.");
-    const evidence = await ctx.db.query("fundClaimEvidence").withIndex("by_claim", (q) => q.eq("claimId", claim._id)).first();
+    const evidence = await ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) =>
+      q.eq("claimId", claim._id).eq("purpose", undefined)).first();
     if (!evidence) throw new ConvexError("Attach an estimate, invoice or receipt before submitting.");
     await ctx.db.patch("fundClaims", claim._id, {
       status: "submitted", sharedWithTreasurers: true, submittedAt: now, versionId: version._id, revision: revision + 1,
@@ -183,38 +196,52 @@ export const sendMessage = mutation({
   },
 });
 
-async function mayAttach(ctx: QueryCtx, args: { fundId: Id<"funds">; id: Id<"fundClaims">; purpose?: "voter" | "transfer" }) {
+const uploadScope = v.object({ payoutId: v.optional(v.id("fundPayouts")), transferAttempt: v.optional(v.number()) });
+
+async function attachmentScope(ctx: QueryCtx, args: { fundId: Id<"funds">; id: Id<"fundClaims">; purpose?: "voter" | "transfer" }):
+  Promise<Infer<typeof uploadScope> | null> {
   const access = await claimAccess(ctx, args);
-  if (!access) return false;
+  if (!access) return null;
   const { claim, owner, userId } = access;
-  if (!args.purpose) return owner && (claim.status === "draft" || claim.status === "needsInformation");
-  if (owner) return false;
-  if (args.purpose === "voter") return claim.status === "submitted" || claim.status === "needsInformation";
+  if (!args.purpose) return owner && (claim.status === "draft" || claim.status === "needsInformation") ? {} : null;
+  if (owner) return null;
+  if (args.purpose === "voter") return claim.status === "submitted" || claim.status === "needsInformation" ? {} : null;
   const payout = claim.payoutId ? await ctx.db.get("fundPayouts", claim.payoutId) : null;
-  if (!payout || (payout.state !== "authorised" && payout.state !== "uncertain")) return false;
-  if (payout.senderId === userId) return true;
-  if (payout.state !== "uncertain") return false;
+  if (payout?.fundId !== args.fundId || (payout.state !== "authorised" && payout.state !== "uncertain")) return null;
+  const scope = { payoutId: payout._id, transferAttempt: payout.transferAttempt ?? 0 };
+  if (payout.senderId === userId) return scope;
+  if (payout.state !== "uncertain") return null;
   const sender = payout.senderId && await getActiveFundMembership(ctx, payout.senderId, args.fundId);
-  return !sender || !sender.roles.includes("treasurer");
+  return !sender || !sender.roles.includes("treasurer") ? scope : null;
 }
 
-export const canAttach = internalQuery({ args: { ...claimRef, purpose: claimEvidencePurpose }, returns: v.boolean(), handler: mayAttach });
+export const canAttach = internalQuery({
+  args: { ...claimRef, purpose: claimEvidencePurpose }, returns: v.union(v.null(), uploadScope), handler: attachmentScope,
+});
 
 export const linkEvidence = internalMutation({
-  args: { ...claimRef, storageId: v.id("_storage"), filename: v.string(), mimeType: claimEvidenceType, digest: v.string(), purpose: claimEvidencePurpose },
+  args: { ...claimRef, storageId: v.id("_storage"), filename: v.string(), mimeType: claimEvidenceType, digest: v.string(), purpose: claimEvidencePurpose, scope: uploadScope },
   returns: v.id("fundClaimEvidence"),
-  handler: async (ctx, { fundId, id, ...file }) => {
-    if (!await mayAttach(ctx, { fundId, id, purpose: file.purpose })) throw new ConvexError("This claim no longer accepts these files.");
-    const digest = file.purpose ? file.purpose + ":" + file.digest : file.digest;
+  handler: async (ctx, { fundId, id, scope, ...file }) => {
+    const current = await attachmentScope(ctx, { fundId, id, purpose: file.purpose });
+    if (!current || current.payoutId !== scope.payoutId || current.transferAttempt !== scope.transferAttempt) {
+      throw new ConvexError("The upload is no longer available for this claim or transfer attempt.");
+    }
+    const digest = scope.payoutId ? `transfer:${scope.payoutId}:${scope.transferAttempt}:${file.digest}`
+      : file.purpose ? `${file.purpose}:${file.digest}` : file.digest;
     const existing = await ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_digest", (q) =>
       q.eq("claimId", id).eq("digest", digest)).unique();
     if (existing) {
       await ctx.storage.delete(file.storageId);
       return existing._id;
     }
-    const files = await ctx.db.query("fundClaimEvidence").withIndex("by_claim", (q) => q.eq("claimId", id)).take(claimEvidenceLimit * 3);
-    if (files.filter((item) => item.purpose === file.purpose).length >= claimEvidenceLimit) throw new ConvexError(`Attach up to ${claimEvidenceLimit} files of each type.`);
-    return ctx.db.insert("fundClaimEvidence", { claimId: id, ...file, digest });
+    const files = scope.payoutId
+      ? await ctx.db.query("fundClaimEvidence").withIndex("by_payout_and_attempt", (q) =>
+        q.eq("payoutId", scope.payoutId).eq("transferAttempt", scope.transferAttempt)).take(claimEvidenceLimit)
+      : await ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) =>
+        q.eq("claimId", id).eq("purpose", file.purpose)).take(claimEvidenceLimit);
+    if (files.length >= claimEvidenceLimit) throw new ConvexError(`Attach up to ${claimEvidenceLimit} files for this purpose or transfer attempt.`);
+    return ctx.db.insert("fundClaimEvidence", { claimId: id, ...file, ...scope, digest });
   },
 });
 

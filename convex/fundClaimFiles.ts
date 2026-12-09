@@ -21,16 +21,17 @@ const extension = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": 
 export const upload = action({
   args: { ...claimRef, filename: v.string(), bytes: v.bytes(), purpose: claimEvidencePurpose }, returns: v.id("fundClaimEvidence"),
   handler: async (ctx, { bytes, filename, ...args }): Promise<Id<"fundClaimEvidence">> => {
-    if (!await ctx.runQuery(internal.fundClaims.canAttach, args)) throw new ConvexError("Claim unavailable for uploads.");
+    const scope = await ctx.runQuery(internal.fundClaims.canAttach, args);
+    if (!scope) throw new ConvexError("Claim unavailable for uploads.");
     const mimeType = fileType(new Uint8Array(bytes));
     const maxMb = claimEvidenceMaxMb();
     if (!mimeType || bytes.byteLength > maxMb * 1024 * 1024) throw new ConvexError(`Choose a PDF, JPEG or PNG of up to ${maxMb} MB.`);
-    const safeName = filename.replace(/[\\/\u0000-\u001f\u007f]/g, "").replace(/\.[a-z0-9]+$/i, "").trim().slice(0, 100);
+    const safeName = [...filename.replace(/[\\/\u0000-\u001f\u007f]/g, "").replace(/\.[a-z0-9]+$/i, "").trim()].slice(0, 100).join("");
     const digest = createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
     const storageId = await ctx.storage.store(new Blob([bytes], { type: mimeType }));
     try {
       return await ctx.runMutation(internal.fundClaims.linkEvidence, {
-        ...args, storageId, mimeType, digest, filename: `${safeName || "evidence"}.${extension[mimeType]}`,
+        ...args, scope, storageId, mimeType, digest, filename: `${safeName || "evidence"}.${extension[mimeType]}`,
       });
     } catch (error) {
       await ctx.runMutation(internal.fundClaims.releaseUnlinkedEvidence, { storageId });

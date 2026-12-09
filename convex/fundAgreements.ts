@@ -5,10 +5,14 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import { constitutionDocument } from "./constitutionValidators";
 import { paginated } from "./fundValidators";
-import { agreementDeliveryAction, canEmailAgreement, latestAgreementEmail } from "./lib/agreementDelivery";
+import { agreementDeliveryAction, agreementDeliveryAddress, latestAgreementEmail } from "./lib/agreementDelivery";
 import { getActiveFundMembership, getRegularUserId } from "./lib/fundAccess";
+import { inviteCodeDigest, normalizeEmail } from "./lib/fundInviteSecrets";
+import { mailRecipientAllowed } from "./lib/fundMailRouting";
+import { recordCodeRequest } from "./fundInvitations";
 
 const emptyPage = { page: [], isDone: true, continueCursor: "" };
+const agreementRef = { fundId: v.id("funds"), acceptanceId: v.id("constitutionAcceptances") };
 
 async function canPreviewAgreement(ctx: QueryCtx, acceptance: Doc<"constitutionAcceptances">, membership: Doc<"fundMemberships">) {
   if (membership.fundId !== acceptance.fundId || membership.status !== "active") return false;
@@ -40,6 +44,7 @@ export const list = query({
         version: item.version,
         acceptedAt: item.acceptedAt,
         canPreview: await canPreviewAgreement(ctx, item, member),
+        canVerifyDelivery: member.userId === item.userId && job?.status === "suppressed" && !await agreementDeliveryAddress(ctx, item),
         delivery: job ? { id: job._id, status: job.status, action: agreementDeliveryAction(job, now) } : null,
       };
     }));
@@ -59,7 +64,7 @@ export const requeue = mutation({
       (acceptance.userId !== membership.userId && !membership.roles.includes("administrator"))) {
       throw new ConvexError("Agreement unavailable.");
     }
-    if (!await canEmailAgreement(ctx, acceptance)) {
+    if (!await agreementDeliveryAddress(ctx, acceptance)) {
       throw new ConvexError("The member’s verified address is unavailable for email delivery.");
     }
     const previous = await ctx.db.get("fundAgreementEmails", previousJobId);
@@ -76,6 +81,52 @@ export const requeue = mutation({
       fundId, acceptanceId, status: "pending", createdAt: now, nextAttemptAt: now,
       requestedBy: membership.userId, replaces: latest._id,
     });
+  },
+});
+
+async function deliveryVerification(ctx: QueryCtx, fundId: Id<"funds">, acceptanceId: Id<"constitutionAcceptances">) {
+  const userId = await getRegularUserId(ctx);
+  if (!userId) return null;
+  const [user, acceptance, member, job] = await Promise.all([
+    ctx.db.get("users", userId), ctx.db.get("constitutionAcceptances", acceptanceId), getActiveFundMembership(ctx, userId, fundId),
+    latestAgreementEmail(ctx, acceptanceId),
+  ]);
+  if (!user?.email || acceptance?.fundId !== fundId || acceptance.userId !== userId ||
+      member?._id !== acceptance.membershipId || job?.status !== "suppressed" || !mailRecipientAllowed(user.email)) return null;
+  return { acceptance, userId, email: normalizeEmail(user.email), job };
+}
+
+export const prepareDeliveryCode = internalMutation({
+  args: { ...agreementRef, salt: v.string(), digest: v.string() }, returns: v.string(),
+  handler: async (ctx, { fundId, acceptanceId, salt, digest }) => {
+    const target = await deliveryVerification(ctx, fundId, acceptanceId);
+    if (!target) throw new ConvexError("Agreement email verification is unavailable.");
+    const now = Date.now();
+    if (!await recordCodeRequest(ctx, target.email, now)) throw new ConvexError("Wait before requesting another code.");
+    await ctx.db.patch("constitutionAcceptances", acceptanceId, {
+      deliveryChallenge: { email: target.email, salt, digest, expiresAt: now + 600_000, attempts: 0 },
+    });
+    return target.email;
+  },
+});
+
+export const verifyDeliveryCode = mutation({
+  args: { ...agreementRef, code: v.string() }, returns: v.boolean(),
+  handler: async (ctx, { fundId, acceptanceId, code }) => {
+    const target = await deliveryVerification(ctx, fundId, acceptanceId);
+    const challenge = target?.acceptance.deliveryChallenge;
+    const now = Date.now();
+    if (!target || !challenge || challenge.email !== target.email || challenge.expiresAt <= now || challenge.attempts >= 5) return false;
+    if (!/^\d{8}$/.test(code) || inviteCodeDigest(challenge.salt, code) !== challenge.digest) {
+      await ctx.db.patch("constitutionAcceptances", acceptanceId, { deliveryChallenge: { ...challenge, attempts: challenge.attempts + 1 } });
+      return false;
+    }
+    // The signed PDF keeps the email, if any, recorded at acceptance time.
+    await ctx.db.patch("constitutionAcceptances", acceptanceId, { deliveryEmail: target.email, deliveryChallenge: undefined });
+    await ctx.db.insert("fundAgreementEmails", {
+      fundId, acceptanceId, createdAt: now, nextAttemptAt: now, status: "pending", requestedBy: target.userId, replaces: target.job._id,
+    });
+    return true;
   },
 });
 

@@ -1,7 +1,9 @@
 import { ConvexError } from "convex/values";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+const wasmUrl = import.meta.env.DEV ? "/node_modules/pdfjs-dist/wasm/" : `${import.meta.env.BASE_URL}pdfjs-wasm/`;
 
 type PdfFile = { bytes: Uint8Array<ArrayBuffer>; url: string; filename: string };
 
@@ -48,7 +50,9 @@ function PdfPages({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
   const [width, setWidth] = useState(0);
-  const [renderedPage, setRenderedPage] = useState(0);
+  const request = useMemo(() => ({ page, pdf, width }), [page, pdf, width]);
+  const [completed, setCompleted] = useState<typeof request>();
+  const rendered = completed === request;
   const [error, setError] = useState("");
   const frame = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -59,7 +63,7 @@ function PdfPages({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
     void import("pdfjs-dist/legacy/build/pdf.mjs").then(async ({ getDocument, GlobalWorkerOptions }) => {
       if (cancelled) return;
       GlobalWorkerOptions.workerSrc = workerUrl;
-      loading = getDocument({ data: bytes.slice() });
+      loading = getDocument({ data: bytes.slice(), wasmUrl });
       const loaded = await loading.promise;
       if (!cancelled) setPdf(loaded);
     }).catch(() => {
@@ -82,6 +86,7 @@ function PdfPages({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
   }, []);
 
   useEffect(() => {
+    const { page, pdf, width } = request;
     const target = canvas.current;
     if (!pdf || !target || width === 0) return;
     let cancelled = false;
@@ -95,7 +100,7 @@ function PdfPages({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
       target.height = Math.floor(viewport.height);
       rendering = pdfPage.render({ canvas: target, viewport });
       await rendering.promise;
-      if (!cancelled) setRenderedPage(page);
+      if (!cancelled) setCompleted(request);
     }).catch(() => {
       if (!cancelled) setError("Couldn’t display this page. A download is available below.");
     });
@@ -103,7 +108,7 @@ function PdfPages({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
       cancelled = true;
       rendering?.cancel();
     };
-  }, [page, pdf, width]);
+  }, [request]);
 
   return (
     <>
@@ -115,8 +120,8 @@ function PdfPages({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
         </nav>
       )}
       <div className="constitution-pdf-frame" ref={frame}>
-        <canvas ref={canvas} hidden={renderedPage !== page || Boolean(error)} role="img" aria-label={`PDF page ${page}`} />
-        {error ? <p role="alert">{error}</p> : renderedPage !== page && <p role="status">Rendering PDF page…</p>}
+        <canvas ref={canvas} hidden={!rendered || Boolean(error)} role="img" aria-label={`PDF page ${page}`} />
+        {error ? <p role="alert">{error}</p> : !rendered && <p role="status">Rendering PDF page…</p>}
       </div>
     </>
   );

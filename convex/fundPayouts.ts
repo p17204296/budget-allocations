@@ -1,11 +1,11 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
-import { claimRef } from "./claimValidators";
+import { claimEvidenceLimit, claimRef } from "./claimValidators";
 import { payoutStatus } from "./fundDecisionValidators";
 import { getActiveFundMembership, getCurrentFundMember, requireFundTreasurer } from "./lib/fundAccess";
 import { evaluateClaim } from "./lib/fundEligibility";
-import { audit, bankDay, bankReferenceAvailable, changeReserved, label, pence, post, requireAccount } from "./lib/fundLedger";
+import { audit, bankDay, bankReferenceAvailable, changeReserved, label, pence, post, requireAccount, requiredBankCheckDay } from "./lib/fundLedger";
 import { londonDay } from "./lib/londonCalendar";
 import type { fundRole } from "./fundValidators";
 
@@ -25,6 +25,8 @@ export const detail = query({
     id: v.id("fundPayouts"), state: payoutStatus, amountPence: v.number(), actualPence: v.optional(v.number()),
     transferDay: v.optional(v.string()), payee: v.optional(v.string()), bankReference: v.optional(v.string()),
     proofId: v.optional(v.id("fundClaimEvidence")), isSender: v.boolean(), canAct: v.boolean(), canRecover: v.boolean(),
+    isRecorder: v.boolean(), preparationRevision: v.number(), transferAttempt: v.number(), transferRevision: v.number(),
+    attemptProof: v.array(v.object({ id: v.id("fundClaimEvidence"), filename: v.string() })),
   })),
   handler: async (ctx, { fundId, id }) => {
     const actor = await getCurrentFundMember(ctx, fundId);
@@ -35,11 +37,18 @@ export const detail = query({
     if (!owner && !isTreasurer) return null;
     const payout = await ctx.db.get("fundPayouts", claim.payoutId);
     const sender = payout?.senderId && await getActiveFundMembership(ctx, payout.senderId, fundId);
+    const files = payout?.fundId === fundId && isTreasurer && !owner && (payout.state === "authorised" || payout.state === "uncertain")
+      ? await ctx.db.query("fundClaimEvidence").withIndex("by_payout_and_attempt", (q) =>
+        q.eq("payoutId", payout._id).eq("transferAttempt", payout.transferAttempt ?? 0)).take(claimEvidenceLimit)
+      : [];
     return payout?.fundId === fundId ? {
       id: payout._id, state: payout.state, amountPence: payout.amountPence, actualPence: payout.actualPence,
       transferDay: payout.transferDay, payee: isTreasurer ? payout.payee : undefined,
       bankReference: isTreasurer ? payout.bankReference : undefined, proofId: payout.proofId,
       isSender: actor.userId === payout.senderId, canAct: !owner && isTreasurer,
+      isRecorder: actor.userId === payout.recordedBy, preparationRevision: payout.preparationRevision ?? 0,
+      transferAttempt: payout.transferAttempt ?? 0, transferRevision: payout.transferRevision ?? 0,
+      attemptProof: files.map(({ _id: id, filename }) => ({ id, filename })),
       canRecover: !owner && isTreasurer && payout.state === "uncertain" && (!sender || !sender.roles.includes("treasurer")),
     } : null;
   },
@@ -81,16 +90,18 @@ export const prepare = mutation({
     if (!members.flat().some((member) => member.userId !== payout.claimantId && member.userId !== actor.userId)) {
       throw new ConvexError("Payment on hold until a second independent treasurer is available.");
     }
-    await ctx.db.patch("fundPayouts", payoutId, { state: "prepared", senderId: actor.userId, payee: label(payee, 1) });
+    await ctx.db.patch("fundPayouts", payoutId, { state: "prepared", senderId: actor.userId, payee: label(payee, 1),
+      preparationRevision: (payout.preparationRevision ?? 0) + 1 });
     await audit(ctx, fundId, actor.userId, "payoutPrepared", payoutId);
     return null;
   },
 });
 
 export const authorise = mutation({
-  args: payoutRef, returns: v.null(),
-  handler: async (ctx, { fundId, payoutId }) => {
+  args: { ...payoutRef, reviewedRevision: v.number() }, returns: v.null(),
+  handler: async (ctx, { fundId, payoutId, reviewedRevision }) => {
     const { actor, payout, claim } = await context(ctx, fundId, payoutId);
+    if ((payout.preparationRevision ?? 0) !== reviewedRevision) throw new ConvexError("The preparation changed. Review the current payee before authorising.");
     if (payout.state === "authorised" && payout.authorisedBy === actor.userId) return null;
     if (payout.state !== "prepared" || !payout.senderId || payout.senderId === actor.userId) throw new ConvexError("A treasurer who did not prepare the payment must authorise it.");
     const sender = await getActiveFundMembership(ctx, payout.senderId, fundId);
@@ -126,11 +137,12 @@ export const resolveNoTransfer = mutation({
   args: { ...payoutRef, reason: v.string() }, returns: v.null(),
   handler: async (ctx, { fundId, payoutId, reason }) => {
     const { actor, payout } = await context(ctx, fundId, payoutId);
-    if (payout.state !== "uncertain" || payout.senderId === actor.userId) {
-      throw new ConvexError("A treasurer who did not send the transfer must verify the bank before reopening it.");
+    if (payout.state !== "uncertain" || payout.senderId === actor.userId || payout.recordedBy === actor.userId) {
+      throw new ConvexError("A treasurer who did not send or record the transfer must verify the bank before reopening it.");
     }
     await ctx.db.patch("fundPayouts", payoutId, { state: "reserved", senderId: undefined, authorisedBy: undefined,
-      transferDay: undefined, bankReference: undefined, bankReferenceKey: undefined, actualPence: undefined, proofId: undefined, recordedBy: undefined });
+      payee: undefined, transferDay: undefined, bankReference: undefined, bankReferenceKey: undefined,
+      actualPence: undefined, proofId: undefined, recordedBy: undefined, transferAttempt: (payout.transferAttempt ?? 0) + 1 });
     await audit(ctx, fundId, actor.userId, "bankVerifiedNoTransfer", payoutId, label(reason));
     return null;
   },
@@ -143,30 +155,33 @@ export const recordTransfer = mutation({
     const { actor, payout } = await context(ctx, fundId, payoutId);
     const ref = label(reference);
     if (payout.state === "sent" && payout.transferDay === day && payout.bankReference === ref &&
-        payout.actualPence === amountPence && payout.proofId === proofId && payout.senderId === actor.userId) return null;
+        payout.actualPence === amountPence && payout.proofId === proofId && (payout.recordedBy ?? payout.senderId) === actor.userId) return null;
     const sender = payout.senderId && await getActiveFundMembership(ctx, payout.senderId, fundId);
     const replacement = payout.state === "uncertain" && (!sender || !sender.roles.includes("treasurer"));
     if ((payout.state !== "authorised" && payout.state !== "uncertain") || (payout.senderId !== actor.userId && !replacement)) {
       throw new ConvexError("The designated sender must record the transfer proof.");
     }
     const proof = await ctx.db.get("fundClaimEvidence", proofId);
-    if (proof?.claimId !== payout.claimId || proof.purpose !== "transfer") throw new ConvexError("Attach proof of the transfer.");
+    if (proof?.claimId !== payout.claimId || proof.purpose !== "transfer" || proof.payoutId !== payoutId ||
+        proof.transferAttempt !== (payout.transferAttempt ?? 0)) throw new ConvexError("Attach proof from this transfer attempt.");
     const account = await requireAccount(ctx, fundId);
     if (bankDay(day, Date.now()) < account.openingDay) throw new ConvexError("The transfer date predates the fund's opening balance.");
     pence(amountPence, 1);
     const bankReferenceKey = await bankReferenceAvailable(ctx, fundId, ref, payoutId);
     if (!bankReferenceKey) throw new ConvexError("This bank reference is already recorded.");
-    await ctx.db.patch("fundPayouts", payoutId, { state: "sent", transferDay: day, bankReference: ref, bankReferenceKey, actualPence: amountPence, proofId, recordedBy: actor.userId });
+    await ctx.db.patch("fundPayouts", payoutId, { state: "sent", transferDay: day, bankReference: ref, bankReferenceKey,
+      actualPence: amountPence, proofId, recordedBy: actor.userId, transferRevision: (payout.transferRevision ?? 0) + 1 });
     await audit(ctx, fundId, actor.userId, "transferRecorded", payoutId);
     return null;
   },
 });
 
 export const confirm = mutation({
-  args: { ...payoutRef, discrepancyReason: v.optional(v.string()) }, returns: v.id("fundLedgerEntries"),
-  handler: async (ctx, { fundId, payoutId, discrepancyReason }) => {
+  args: { ...payoutRef, reviewedRevision: v.number(), discrepancyReason: v.optional(v.string()) }, returns: v.id("fundLedgerEntries"),
+  handler: async (ctx, { fundId, payoutId, reviewedRevision, discrepancyReason }) => {
     const { actor, payout, claim } = await context(ctx, fundId, payoutId);
     if (payout.senderId === actor.userId || payout.recordedBy === actor.userId) throw new ConvexError("A treasurer who did not send or record the transfer must confirm it.");
+    if ((payout.transferRevision ?? 0) !== reviewedRevision) throw new ConvexError("The recorded transfer changed. Review the current transfer before confirming.");
     if (payout.state === "paid" && payout.entryId) return payout.entryId;
     const { transferDay, bankReference, bankReferenceKey, actualPence, proofId } = payout;
     if ((payout.state !== "sent" && payout.state !== "uncertain") || !transferDay || !bankReference || !bankReferenceKey || !actualPence || !proofId) {
@@ -183,7 +198,9 @@ export const confirm = mutation({
       kind: "payout", actorId: actor.userId, reference: bankReference, referenceKey: bankReferenceKey, payoutId, reason });
     await changeReserved(ctx, account, -payout.amountPence, now);
     if (discrepancy) {
-      await ctx.db.patch("fundLedgerAccounts", account._id, { bankCheckNeeded: true });
+      const previousRequiredDay = await requiredBankCheckDay(ctx, account);
+      await ctx.db.patch("fundLedgerAccounts", account._id, { bankCheckNeeded: true,
+        bankCheckRequiredThrough: previousRequiredDay && previousRequiredDay > transferDay ? previousRequiredDay : transferDay });
       await audit(ctx, fundId, actor.userId, "transferDiscrepancy", payoutId, reason);
     }
     await ctx.db.patch("fundPayouts", payoutId, { state: "paid", active: false, settledDay: transferDay, entryId, confirmedBy: actor.userId });

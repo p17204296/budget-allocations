@@ -5,8 +5,9 @@ import { Icon } from "./components/ui";
 
 import { useNavigationGuard } from "./hooks/NavigationGuard";
 
-export function SignOutButton({ onSignOut, label = "Sign out", className = "sign-out-button" }: {
+export function SignOutButton({ onSignOut, confirmSignOut, label = "Sign out", className = "sign-out-button" }: {
   onSignOut?: () => void;
+  confirmSignOut?: () => Promise<boolean>;
   label?: string;
   className?: string;
 }) {
@@ -24,6 +25,7 @@ export function SignOutButton({ onSignOut, label = "Sign out", className = "sign
       aria-label={label}
       disabled={busy}
       onClick={() => void navigate(async () => {
+        if (confirmSignOut && !await confirmSignOut()) return;
         await signOut();
         onSignOut?.();
       })}

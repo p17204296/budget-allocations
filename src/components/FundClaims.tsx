@@ -186,7 +186,7 @@ function ClaimDraft({ claim, fundId, locked }: { claim: Claim; fundId: Id<"funds
   const { details } = initial;
   return (
     <SectionCard title="Expense details">
-      <SaveForm key={initial.revision} className="fund-form" saveTitle="Claim draft" saveLabel="Save draft" saving={busy} inert={locked}
+      <SaveForm key={initial.revision} className="fund-form" saveTitle="Claim draft" saveLabel="Save draft" saving={busy} inert={locked || busy}
         onSubmit={(event) => { event.preventDefault(); void saveDetails(event.currentTarget); }}>
         <p>Urgent repairs, medical or dental expenses, funeral costs and insurance excess are usually eligible. Job loss, urgent travel and essential appliances are considered case by case.</p>
         <p>Holidays, parties, routine servicing, fines, business investments, ordinary bills and debt repayments are excluded.</p>
@@ -256,10 +256,13 @@ function SubmitClaim({ claim, fundId, onReviewRules }: { claim: Claim; fundId: I
 function ClaimEvidence({ claim, fundId }: { claim: Claim; fundId: Id<"funds"> }) {
   const upload = useAction(api.fundClaimFiles.upload);
   const remove = useMutation(api.fundClaims.removeEvidence);
+  const transfers = usePaginatedQuery(api.fundClaims.transferEvidence, claim.submittedAt ? { fundId, id: claim.id } : "skip", { initialNumItems: 5 });
+  const files = [...claim.evidence, ...transfers.results.map((file) => ({ ...file, purpose: "transfer" as const }))];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Id<"fundClaimEvidence"> | null>(null);
-  const canAttach = claim.owner && (claim.status === "draft" || claim.status === "needsInformation") && claim.evidence.length < claimEvidenceLimit;
+  const expenseCount = claim.evidence.filter((file) => file.purpose === undefined).length;
+  const canAttach = claim.owner && (claim.status === "draft" || claim.status === "needsInformation") && expenseCount < claimEvidenceLimit;
   const canRemove = claim.owner && claim.status === "draft";
 
   async function attach(form: HTMLFormElement) {
@@ -289,9 +292,9 @@ function ClaimEvidence({ claim, fundId }: { claim: Claim; fundId: Id<"funds"> })
         </form>
       )}
       {error && <p role="alert">{error}</p>}
-      {!claim.evidence.length ? <p>No files attached.</p> : (
+      {!files.length ? <p>No files attached.</p> : (
         <ul className="fund-admin-list">
-          {claim.evidence.map((file) => (
+          {files.map((file) => (
             <li key={file.id}>
               <strong>{file.filename}</strong>
               <p>{file.purpose === "transfer" ? "Bank transfer proof" : file.purpose === "voter" ? "Redacted voter copy" : "Expense evidence"}</p>
@@ -310,6 +313,7 @@ function ClaimEvidence({ claim, fundId }: { claim: Claim; fundId: Id<"funds"> })
           ))}
         </ul>
       )}
+      {transfers.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => transfers.loadMore(5)}>Older transfer proof</button>}
     </SectionCard>
   );
 }

@@ -105,7 +105,8 @@ export const start = mutation({
       q.eq("fundId", fundId).eq("status", "active")).take(201);
     if (members.length > 200) throw new ConvexError("This fund exceeds the voting snapshot limit.");
     const voters = members.filter((member) => member.userId !== claim.claimantId).map((member) => member._id);
-    const evidence = await ctx.db.query("fundClaimEvidence").withIndex("by_claim", (q) => q.eq("claimId", id)).take(20);
+    const evidence = await ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) =>
+      q.eq("claimId", id).eq("purpose", "voter")).take(5);
     const voterEvidence = evidence.filter((file) => file.purpose === "voter").map((file) => file._id);
     const summary = label(publicSummary);
     const closesAt = now + (data.rules.ballotDays ?? 7) * dayMs;
@@ -194,6 +195,7 @@ export const resolve = mutation({
     const claim = vote && await ctx.db.get("fundClaims", vote.claimId);
     if (!vote || claim?.fundId !== fundId || vote.fundId !== fundId || claim.voteId !== voteId || claim.status !== "voting" ||
         (vote.status !== "open" && vote.status !== "held")) throw new ConvexError("Vote unavailable.");
+    if (actor.userId === claim.claimantId) throw new ConvexError("An independent treasurer must resolve this vote.");
     const memo = label(reason);
     await ctx.db.patch("fundVotes", voteId, { status: "closed", holdReason: "The treasurer closed this proposal." });
     await ctx.db.patch("fundClaims", claim._id, { status: reopenReview ? "submitted" : "declined", holdReason: undefined, voteId: undefined });

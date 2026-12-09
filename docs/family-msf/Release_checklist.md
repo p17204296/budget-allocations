@@ -11,4 +11,4 @@
 
 - Record the approved constitution, first contribution month, bank closing balance, voting window, bank-check age, evidence access and retention, and exception policy. Confirm two independent treasurers and their cover.
 - Release the gift-only pilot through the existing invite-only app. Keep interest-free loans disabled in the published rules until their repayment and write-off policy is approved.
-- Start with report email disabled. Enable and monitor it once a controlled mailbox receives the report and its signed callback is reflected in the app.
+- Start with report email disabled. Set production Convex `APP_URL` to the public HTTPS app origin and confirm it opens a signed-in report before enabling `FUND_MONTHLY_EMAIL_ENABLED`. Enable and monitor it once a controlled mailbox receives the report and its signed callback is reflected in the app.

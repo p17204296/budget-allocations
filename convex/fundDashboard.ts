@@ -24,8 +24,7 @@ export const home = query({
     lastMatchedDay: v.optional(v.string()), bankCheckNeeded: v.boolean(), scheduledPence: v.number(), receivedPence: v.number(),
     month: v.string(), monthDuePence: v.number(), monthReceivedPence: v.number(), needsAgreement: v.boolean(),
     next: v.union(v.null(), v.object({ at: v.number(), pence: v.number() })),
-    outstanding: v.union(v.null(), v.object({ month: v.string(), pence: v.number() })),
-    vote: v.union(v.null(), v.id("fundClaims")), canManageLedger: v.boolean(),
+    canManageLedger: v.boolean(),
     latest: v.array(v.object({ id: v.id("fundClaims"), summary: v.string(), status: claimStatus, paidPence: v.optional(v.number()), day: v.optional(v.string()) })),
   })),
   handler: async (ctx, { fundId }) => {
@@ -33,11 +32,8 @@ export const home = query({
     if (!member) return null;
     const now = Date.now();
     const month = londonMonth(now);
-    const [account, program, consent, obligations, votes, recent, currentMonth, movements] = await Promise.all([
+    const [account, program, consent, recent, currentMonth, movements] = await Promise.all([
       getAccount(ctx, fundId), contributionProgram(ctx, fundId), constitutionConsent(ctx, fundId, member.userId, now),
-      ctx.db.query("fundContributionObligations").withIndex("by_membership_and_month", (q) =>
-        q.eq("membershipId", member._id)).order("desc").take(12),
-      ctx.db.query("fundVotes").withIndex("by_fund_and_status", (q) => q.eq("fundId", fundId).eq("status", "open")).take(100),
       ctx.db.query("fundClaims").withIndex("by_fund_and_public_at", (q) => q.eq("fundId", fundId).gt("publicAt", 0)).order("desc").take(5),
       contributionMonth(ctx, fundId, month), cashPeriod(ctx, fundId, "month", month),
     ]);
@@ -47,16 +43,6 @@ export const home = query({
     const nextMonth = program && program.firstMonth > upcomingMonth ? program.firstMonth : upcomingMonth;
     const dueAt = londonMidnight(nextMonth + "-01");
     const upcomingVersion = program && await includedForMonth(ctx, member, nextMonth, dueAt) ? await currentConstitution(ctx, fundId, dueAt) : null;
-    const late = obligations.find((item) => item.amountPence > (item.paidPence ?? 0));
-    let actionable = null;
-    for (const vote of votes) {
-      if (consent.needsAgreement || vote.closesAt <= now || !vote.voters.includes(member._id)) continue;
-      const [ballot, claim] = await Promise.all([
-        ctx.db.query("fundBallots").withIndex("by_vote_and_member", (q) => q.eq("voteId", vote._id).eq("membershipId", member._id)).unique(),
-        ctx.db.get("fundClaims", vote.claimId),
-      ]);
-      if (!ballot && claim && !await voteBlock(ctx, claim, vote, now)) { actionable = vote.claimId; break; }
-    }
     return {
       viewer: { roles: member.roles, agreementName: consent.acceptance?.fullName },
       forecastPence: account ? account.openingPence + scheduledPence - account.payoutPence : null,
@@ -64,15 +50,50 @@ export const home = query({
       lastMatchedDay: account?.lastMatchedDay, bankCheckNeeded: !account || needsBankCheck(account, rules.bankCheckDays ?? 30, now),
       scheduledPence, receivedPence: account?.receivedPence ?? 0, month, monthDuePence: currentMonth?.duePence ?? 0, monthReceivedPence: movements?.receivedPence ?? 0,
       needsAgreement: consent.needsAgreement,
-      outstanding: late ? { month: late.month, pence: late.amountPence - (late.paidPence ?? 0) } : null,
       next: upcomingVersion ? { at: dueAt, pence: upcomingVersion.rules?.monthlyContributionPence ?? proposedFundRules.monthlyContributionPence } : null,
-      canManageLedger: member.roles.includes("treasurer"), vote: actionable,
+      canManageLedger: member.roles.includes("treasurer"),
       latest: await Promise.all(recent.map(async (claim) => {
         const payout = claim.payoutId ? await ctx.db.get("fundPayouts", claim.payoutId) : null;
         return { id: claim._id, summary: claim.publicSummary ?? "Fund claim", status: claim.status,
           paidPence: payout?.state === "paid" ? payout.actualPence ?? payout.amountPence : undefined, day: payout?.settledDay };
       })),
     };
+  },
+});
+
+export const outstanding = query({
+  args: { ...fund, paginationOpts: paginationOptsValidator },
+  returns: paginated(v.object({ month: v.string(), pence: v.number() })),
+  handler: async (ctx, { fundId, paginationOpts }) => {
+    const member = await getCurrentFundMember(ctx, fundId);
+    if (!member) return empty;
+    const obligations = await ctx.db.query("fundContributionObligations").withIndex("by_membership_and_month", (q) =>
+      q.eq("membershipId", member._id)).order("desc").paginate({ ...paginationOpts, maximumRowsRead: 24 });
+    const late = obligations.page.find((item) => item.amountPence > (item.paidPence ?? 0));
+    return { ...obligations, page: late ? [{ month: late.month, pence: late.amountPence - (late.paidPence ?? 0) }] : [] };
+  },
+});
+
+export const pendingVotes = query({
+  args: { ...fund, refreshKey: v.number(), paginationOpts: paginationOptsValidator },
+  returns: paginated(v.id("fundClaims")),
+  handler: async (ctx, { fundId, refreshKey, paginationOpts }) => {
+    const now = Date.now();
+    const member = await getCurrentFundMember(ctx, fundId);
+    if (!member || (await constitutionConsent(ctx, fundId, member.userId, now)).needsAgreement) return empty;
+    // Keep the paginated range consistent for the lifetime of this subscription.
+    const openedAt = refreshKey * 60_000;
+    const votes = await ctx.db.query("fundVotes").withIndex("by_fund_status_and_close", (q) =>
+      q.eq("fundId", fundId).eq("status", "open").gt("closesAt", openedAt)).paginate({ ...paginationOpts, maximumRowsRead: 8 });
+    for (const vote of votes.page) {
+      if (vote.closesAt <= now || !vote.voters.includes(member._id)) continue;
+      const [ballot, claim] = await Promise.all([
+        ctx.db.query("fundBallots").withIndex("by_vote_and_member", (q) => q.eq("voteId", vote._id).eq("membershipId", member._id)).unique(),
+        ctx.db.get("fundClaims", vote.claimId),
+      ]);
+      if (!ballot && claim && !await voteBlock(ctx, claim, vote, now)) return { ...votes, page: [vote.claimId] };
+    }
+    return { ...votes, page: [] };
   },
 });
 

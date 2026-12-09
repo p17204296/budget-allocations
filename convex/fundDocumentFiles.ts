@@ -4,8 +4,9 @@ import { ConvexError, v } from "convex/values";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action } from "./_generated/server";
+import { fundDocumentMaxMb } from "./lib/claimEvidenceLimit";
 
-const maxBytes = 5 * 1024 * 1024;
+const maxBytes = fundDocumentMaxMb * 1024 * 1024;
 
 export const upload = action({
   args: { fundId: v.id("funds"), title: v.string(), filename: v.string(), pdf: v.bytes() },
@@ -15,9 +16,10 @@ export const upload = action({
     title = title.trim();
     if (!title || title.length > 150) throw new ConvexError("Enter a document title of up to 150 characters.");
     if (pdf.byteLength > maxBytes || new TextDecoder().decode(pdf.slice(0, 5)) !== "%PDF-") {
-      throw new ConvexError("Choose a PDF of up to 5 MB.");
+      throw new ConvexError(`Choose a PDF of up to ${fundDocumentMaxMb} MB.`);
     }
-    const safeName = filename.replace(/[\\/\u0000-\u001f\u007f]/g, "").replace(/\.pdf$/i, "").trim().slice(0, 110);
+    if (filename.length > 255) throw new ConvexError("Choose a file name of up to 255 characters.");
+    const safeName = [...filename.replace(/[\\/\u0000-\u001f\u007f]/g, "").replace(/\.pdf$/i, "").trim()].slice(0, 110).join("");
     const storageId = await ctx.storage.store(new Blob([pdf], { type: "application/pdf" }));
     try {
       return await ctx.runMutation(internal.fundDocuments.linkFile, {

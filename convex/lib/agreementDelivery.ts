@@ -9,6 +9,7 @@ import { mailRecipientAllowed } from "./fundMailRouting";
 export const agreementSubject = "Your family fund agreement";
 export const agreementJobTag = "fund_agreement_job";
 export const agreementRetryWindowMs = 23 * 60 * 60_000;
+export const agreementAttemptLimit = 6;
 
 export function agreementMailReady() {
   return Boolean(process.env.RESEND_API_KEY && process.env.AUTH_EMAIL_FROM && process.env.FUND_AGREEMENT_WEBHOOK_SECRET);
@@ -21,7 +22,8 @@ export function latestAgreementEmail(ctx: QueryCtx, acceptanceId: Id<"constituti
 export function agreementDeliveryAction(job: Doc<"fundAgreementEmails">, now: number): Infer<typeof deliveryActionValidator> | null {
   switch (job.status) {
     case "failed":
-      if (!job.providerId && (job.firstSubmissionAt === undefined || now - job.firstSubmissionAt < agreementRetryWindowMs)) return "retry";
+      if (!job.providerId && (job.attempts ?? 0) < agreementAttemptLimit &&
+          (job.firstSubmissionAt === undefined || now - job.firstSubmissionAt < agreementRetryWindowMs)) return "retry";
       return "resend";
     case "bounced":
     case "sent":
@@ -33,12 +35,11 @@ export function agreementDeliveryAction(job: Doc<"fundAgreementEmails">, now: nu
   }
 }
 
-export async function canEmailAgreement(ctx: QueryCtx, acceptance: Doc<"constitutionAcceptances">) {
+export async function agreementDeliveryAddress(ctx: QueryCtx, acceptance: Doc<"constitutionAcceptances">) {
   const user = await ctx.db.get("users", acceptance.userId);
   const membership = await getActiveFundMembership(ctx, acceptance.userId, acceptance.fundId);
-  return Boolean(
-    await ctx.db.get("funds", acceptance.fundId) &&
-    user?.email && !user.isAnonymous && mailRecipientAllowed(user.email) && normalizeEmail(user.email) === acceptance.verifiedEmail &&
-    membership?._id === acceptance.membershipId,
-  );
+  if (!await ctx.db.get("funds", acceptance.fundId) || !user?.email || user.isAnonymous ||
+      !mailRecipientAllowed(user.email) || membership?._id !== acceptance.membershipId) return null;
+  const email = normalizeEmail(user.email);
+  return email === (acceptance.deliveryEmail ?? acceptance.verifiedEmail) ? email : null;
 }

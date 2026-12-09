@@ -27,8 +27,8 @@ async function setup() {
     guestId: await ctx.db.insert("users", { isAnonymous: true }),
   }));
   const fund = { key: "test-claims", name: "Claims test fund", shortName: "Fund", approvalReference: "Test approval" };
-  const fundId = await t.mutation(internal.fundMembership.bootstrap, { ...fund, userId: adminId });
-  const otherFundId = await t.mutation(internal.fundMembership.bootstrap, { ...fund, key: "other-claims", userId: adminId });
+  const fundId = await t.mutation(internal.fundMembership.bootstrap, { ...fund, userId: adminId, authorizedBy: adminId });
+  const otherFundId = await t.mutation(internal.fundMembership.bootstrap, { ...fund, key: "other-claims", userId: adminId, authorizedBy: adminId });
   const { claimantMembership, treasurerMembership } = await t.run(async (ctx) => {
     await ctx.db.insert("fundMemberships", { fundId, userId: peerId, status: "active", roles: [] });
     await ctx.db.insert("fundMemberships", { fundId, userId: guestId, status: "active", roles: ["treasurer"] });

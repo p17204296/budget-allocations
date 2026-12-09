@@ -23,6 +23,7 @@ export const agreementSummary = v.object({
   version: v.number(),
   acceptedAt: v.number(),
   canPreview: v.boolean(),
+  canVerifyDelivery: v.boolean(),
   delivery: v.union(v.null(), v.object({
     id: v.id("fundAgreementEmails"),
     status: agreementDeliveryStatus,

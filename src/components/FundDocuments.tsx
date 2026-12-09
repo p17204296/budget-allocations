@@ -8,6 +8,8 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
 import { PdfPreview } from "./PdfPreview";
 import { useMemberConstitutionStatus } from "./FundConstitution";
+import { fundDocumentMaxMb } from "../../convex/lib/claimEvidenceLimit";
+import { field, FundForm, fundError } from "./FundForm";
 
 type Agreement = FunctionReturnType<typeof api.fundAgreements.list>["page"][number];
 
@@ -77,8 +79,8 @@ function SharedFundDocuments({ fundId }: { fundId: Id<"funds"> }) {
     const title = data.get("title");
     setError("");
     setMessage("");
-    if (!(file instanceof File) || !file.size || file.size > 5 * 1024 * 1024 || typeof title !== "string") {
-      setError("Choose a PDF of up to 5 MB and give it a title.");
+    if (!(file instanceof File) || !file.size || file.size > fundDocumentMaxMb * 1024 * 1024 || typeof title !== "string") {
+      setError(`Choose a PDF of up to ${fundDocumentMaxMb} MB and give it a title.`);
       return;
     }
     setBusy(true);
@@ -209,7 +211,32 @@ function AgreementRow({ fundId, agreement, open, onToggle }: {
       </div>
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
+      {agreement.canVerifyDelivery && <AgreementEmailVerification fundId={fundId} acceptanceId={agreement.id} />}
       {open && <PdfPreview id={previewId} loadPdf={loadPdf} />}
     </li>
   );
+}
+
+function AgreementEmailVerification(args: { fundId: Id<"funds">; acceptanceId: Id<"constitutionAcceptances"> }) {
+  const requestCode = useAction(api.fundInviteEmail.requestAgreementCode);
+  const verifyCode = useMutation(api.fundAgreements.verifyDeliveryCode);
+  const [busy, setBusy] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const [error, setError] = useState("");
+  return <details>
+    <summary>Verify email for this agreement</summary>
+    <p>We’ll send a code to your account’s email address. After you verify it, we’ll queue a copy of the signed agreement.</p>
+    <button type="button" className="btn-secondary" disabled={busy} onClick={() => {
+      setBusy(true);
+      setError("");
+      void requestCode(args).then(() => setRequested(true)).catch((reason: unknown) => setError(fundError(reason))).finally(() => setBusy(false));
+    }}>{busy ? "Sending…" : "Send verification code"}</button>
+    {error && <p role="alert">{error}</p>}
+    {requested && <p role="status">Verification code sent.</p>}
+    <FundForm label="Verify email and queue agreement" submit={async (data) => {
+      if (!await verifyCode({ ...args, code: field(data, "code") })) throw new Error("The code is invalid or expired. Request a new code if needed.");
+    }}>
+      <label>Verification code<input name="code" className="form-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} required /></label>
+    </FundForm>
+  </details>;
 }
