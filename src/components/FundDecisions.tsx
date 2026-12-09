@@ -7,6 +7,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
 import { amount, field, FundField, FundForm, fundError, pounds } from "./FundForm";
 import { PdfPreview } from "./PdfPreview";
+import { FundClaimGuidance, FundImpact } from "./FundClaimGuidance";
 
 type FundRef = { fundId: Id<"funds"> };
 type ClaimRef = FundRef & { id: Id<"fundClaims"> };
@@ -18,6 +19,17 @@ export const claimStatusLabels: Record<Claim["status"], string> = {
   draft: "Draft", submitted: "Submitted for review", needsInformation: "More information requested", withdrawn: "Withdrawn",
   voting: "Voting", paymentHold: "Vote passed · payment on hold", approved: "Approved · awaiting payment", paid: "Paid", declined: "Declined",
 };
+
+export function TreasurerLimitPreview({ fundId, id, status }: ClaimRef & { status: Claim["status"] }) {
+  const visible = status === "submitted" || status === "needsInformation" || status === "paymentHold";
+  const limits = useQuery(api.fundVotes.review, visible ? { fundId, id } : "skip");
+  if (!visible) return null;
+  return <SectionCard title="Check against the constitution" bodyClassName="fund-card-body">
+    {limits === undefined ? <p role="status">Checking the current limits…</p>
+      : limits ? <FundClaimGuidance limits={limits} requested={limits.requested} />
+      : <p>The fund needs a current constitution before a treasurer can check this claim.</p>}
+  </SectionCard>;
+}
 
 const voteLabels: Record<Decision["status"], string> = {
   open: "Voting open", held: "Vote on hold", passed: "Vote passed", declined: "Vote declined", closed: "Vote closed",
@@ -58,26 +70,34 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
     } catch (reason) { setError(fundError(reason)); }
     finally { setBusy(false); }
   }
-  return <SectionCard title="Proposal and vote" bodyClassName="fund-card-body">
-    <p>{vote.summary}</p>
-    <p>{pounds(vote.amountPence)} proposed · Constitution version {vote.version}</p>
+  return <SectionCard title="Proposal and vote" bodyClassName="fund-card-body fund-ballot-body">
+    <div className="fund-ballot-heading">
+      <div><span className="fund-status-pill" data-status={vote.status === "open" ? "voting" : vote.status === "passed" ? "approved" : vote.status}>{voteLabels[vote.status]}</span>
+        <h3>{vote.summary}</h3><p>Constitution version {vote.version}</p></div>
+      <div className="fund-claim-row-amount"><span>Amount proposed</span><strong>{pounds(vote.amountPence)}</strong></div>
+    </div>
+    <FundImpact available={vote.spending.uncommittedPence} amount={vote.amountPence} reserve={vote.spending.minimumReservePence} snapshot />
     {vote.loanPence !== undefined && <p>{pounds(vote.amountPence - vote.loanPence)} gift · {pounds(vote.loanPence)} interest-free loan. {vote.loanTerms}</p>}
     {vote.loanPlan && <p>{vote.loanPlan.installments} monthly instalments from {vote.loanPlan.firstDueDay}.</p>}
-    <p>{voteLabels[vote.status]} · {vote.yes} yes and {vote.no} no. {vote.yesRequired} of {vote.voters} yes votes required.</p>
+    <p><strong>{vote.yes} yes · {vote.no} no</strong>. {vote.yesRequired} of {vote.voters} eligible voters must vote yes{vote.spending.exception ? " to approve this exception" : ""}.</p>
     <p>Closes {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }).format(vote.closesAt)} London time</p>
     {vote.visibility === "named" ? <p><strong>Named vote.</strong> Fund members can see each voter’s name and choice after voting closes.</p>
       : <p><strong>Anonymous vote.</strong> Fund members see the totals. You can see your own choice.</p>}
     {vote.holdReason && <p>{vote.holdReason}</p>}
     {vote.agreementRequired && <p>Review and accept the current constitution before voting.</p>}
     {vote.ballot !== null && <p>Your recorded vote is {vote.ballot ? "Yes" : "No"}.</p>}
+    {vote.evidence.length > 0 && <div className="fund-ballot-evidence">
+      <h3>Evidence shared with voters</h3>
+      <ul className="fund-admin-list">{vote.evidence.map((file) =>
+        <li key={file.id}><ClaimAttachment fundId={fundId} id={vote.claimId} file={file} /></li>)}</ul>
+    </div>}
+    {vote.canVote && <p>Review the reason for the expense, any shared evidence, and what would remain in the fund. A yes vote supports this amount. A no vote declines this proposal.</p>}
     {vote.canVote && <div className="fund-admin-actions">
       <button className="btn-primary" type="button" disabled={busy} onClick={() => void ballot(true)}>Vote yes</button>
       <button className="btn-secondary" type="button" disabled={busy} onClick={() => void ballot(false)}>Vote no</button>
     </div>}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
     {vote.visibility === "named" && vote.status !== "open" && vote.status !== "held" && <NamedBallots key={vote.voteId} {...args} />}
-    {vote.evidence.length > 0 && <ul className="fund-admin-list">{vote.evidence.map((file) =>
-      <li key={file.id}><ClaimAttachment fundId={fundId} id={vote.claimId} file={file} /></li>)}</ul>}
     {manage && (vote.status === "open" || vote.status === "held") && <details><summary>Resolve this proposal</summary>
       <FundForm label="Record resolution" submit={(data) => resolve({ ...args, reason: field(data, "reason"), reopenReview: field(data, "result") === "review" })}>
         <label>Resolution<select className="form-input" name="result"><option value="review">Close and return to review</option><option value="decline">Close and decline</option></select></label>
@@ -88,29 +108,24 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
 }
 
 function ManageDecision({ fundId, id, claim, vote }: ClaimRef & { claim: Claim; vote: Decision | null }) {
-  const limits = useQuery(api.fundVotes.review, { fundId, id });
+  const propose = claim.status === "submitted" || claim.status === "paymentHold" || claim.status === "declined" || vote?.status === "held";
+  const limits = useQuery(api.fundVotes.review, propose ? { fundId, id } : "skip");
   const start = useMutation(api.fundVotes.start);
   const retry = useMutation(api.fundVotes.retryReservation);
   const rules = useQuery(api.fundConstitution.rulesForDecisions, { fundId });
   const visibility = useQuery(api.fundVotes.settings, { fundId });
-  if (!limits || !["submitted", "voting", "paymentHold", "declined"].includes(claim.status)) return null;
-  const propose = claim.status === "submitted" || claim.status === "paymentHold" || claim.status === "declined" || vote?.status === "held";
-  return <SectionCard title="Eligibility and spending limits" bodyClassName="fund-card-body">
-    <p>Constitution version {limits.version}{limits.exception ? " · Unanimous exception vote required" : ""}</p>
-    <dl className="fund-facts">
-      {([
-        ["Requested", limits.requested], ["Share of supported cost", limits.costShare], ["Remaining event cap", limits.eventRemaining],
-        ["Remaining member limit", limits.memberRemaining], ["Cash after other reservations", limits.availableCash],
-        ["Minimum reserve", limits.minimumReserve], ["Cash above reserve", limits.cashAboveReserve], ["Maximum payout", limits.maximum],
-      ] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{pounds(value)}</dd></div>)}
-    </dl>
-    {limits.reasons.map((reason) => <p key={reason}>{reason}</p>)}
+  if (!limits || !propose) return null;
+  return <SectionCard title="Prepare the proposal for members" bodyClassName="fund-card-body">
+    {(claim.status === "voting" || claim.status === "declined") && <FundClaimGuidance limits={limits} requested={limits.requested} />}
+    {limits.maximum > 0
+      ? <p>Check the original evidence, then propose up to <strong>{pounds(limits.maximum)}</strong>. Members will vote on the amount you propose.</p>
+      : <p>Review the constitution check before opening a vote. The rules currently allow no payout.</p>}
     {claim.status === "submitted" && !vote && <LinkExpenses fundId={fundId} id={id} />}
     {claim.status === "submitted" && <UploadDecisionFile fundId={fundId} id={id} purpose="voter" maxMb={claim.evidenceMaxMb} />}
     {claim.status === "paymentHold" && <FundForm label="Retry reservation" submit={() => retry({ fundId, id })}>
       <p>The original proposal and amount must still meet the current rules.</p>
     </FundForm>}
-    {propose && limits.maximum > 0 && visibility && <FundForm label={vote ? "Issue fresh vote" : "Open vote"} submit={(data) => start({
+    {limits.maximum > 0 && visibility && <FundForm label={vote ? "Issue fresh vote" : "Open vote"} submit={(data) => start({
       expectedVisibility: visibility,
       fundId, id, amountPence: amount(data), publicSummary: field(data, "summary"), exceptionReason: field(data, "exception") || undefined,
       reissueReason: field(data, "reissue") || undefined, loanPence: field(data, "loan") ? amount(data, "loan") : undefined,
@@ -118,7 +133,8 @@ function ManageDecision({ fundId, id, claim, vote }: ClaimRef & { claim: Claim; 
       loanPlan: field(data, "loan") ? { firstDueDay: field(data, "due"), installments: Number(field(data, "installments")) } : undefined,
     })}>
       <p>This proposal will use {visibility === "named" ? "named voting. Voter names and choices become visible after it closes." : "anonymous voting."}</p>
-      <FundField name="pounds" label="Proposed payout (£)" type="decimal" />
+      <label>Proposed payout (£)<input className="form-input" name="pounds" type="text" inputMode="decimal"
+        placeholder={`Up to ${pounds(limits.maximum)}`} required /></label>
       <FundField name="summary" label="Short summary visible to fund members" maxLength={180} />
       <p>Leave out names, diagnoses, account numbers, and details members do not need.</p>
       {limits.exception && <FundField name="exception" label="Exception reason" />}

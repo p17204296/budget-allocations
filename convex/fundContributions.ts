@@ -8,6 +8,7 @@ import { activeAt, contributionObligation, contributionProgram, updateContributi
 import { getCurrentFundMember, requireFundTreasurer } from "./lib/fundAccess";
 import { londonMidnight, londonMonth, validateContributionMonth } from "./lib/londonCalendar";
 import { currentConstitution } from "./lib/publishConstitution";
+import { fundMemberDisplayName } from "./lib/constitutionConsent";
 
 const fund = { fundId: v.id("funds") };
 const member = { ...fund, membershipId: v.id("fundMemberships") };
@@ -92,6 +93,29 @@ export const members = query({
     return { ...page, page: await Promise.all(page.page.map(async (item) => {
       const user = await ctx.db.get("users", item.userId);
       return { id: item._id, name: user?.name || user?.email || "Fund member", status: item.status };
+    })) };
+  },
+});
+
+export const monthRoster = query({
+  args: { ...fund, month: v.string(), payment: v.union(v.literal("all"), v.literal("outstanding"), v.literal("paid")), paginationOpts: paginationOptsValidator },
+  returns: paginated(v.object({
+    id: v.id("fundContributionObligations"), membershipId: v.id("fundMemberships"), name: v.string(),
+    duePence: v.number(), paidPence: v.number(),
+  })),
+  handler: async (ctx, { fundId, month, payment, paginationOpts }) => {
+    const actor = await getCurrentFundMember(ctx, fundId);
+    if (!actor?.roles.includes("treasurer")) return emptyPage;
+    validateContributionMonth(month);
+    const page = await ctx.db.query("fundContributionObligations").withIndex("by_fund_and_month", (q) =>
+      q.eq("fundId", fundId).eq("month", month)).paginate({ ...paginationOpts, maximumRowsRead: 32 });
+    return { ...page, page: await Promise.all(page.page.filter(({ amountPence, paidPence = 0 }) => {
+      if (payment === "all") return true;
+      return amountPence > 0 && (payment === "outstanding" ? paidPence < amountPence : paidPence >= amountPence);
+    }).map(async (row) => {
+      const member = await ctx.db.get("fundMemberships", row.membershipId);
+      const name = member?.fundId === fundId ? await fundMemberDisplayName(ctx, fundId, member.userId) : null;
+      return { id: row._id, membershipId: row.membershipId, name: name ?? "Fund member", duePence: row.amountPence, paidPence: row.paidPence ?? 0 };
     })) };
   },
 });

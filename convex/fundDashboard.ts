@@ -1,7 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { query } from "./_generated/server";
-import { claimCategory, claimStatus } from "./claimValidators";
+import { claimCategory, claimStage, claimStatus, matchesClaimStage } from "./claimValidators";
 import { proposedFundRules } from "./constitutionRules";
 import { fundRole, paginated } from "./fundValidators";
 import { getCurrentFundMember } from "./lib/fundAccess";
@@ -11,6 +11,7 @@ import { cashPeriod, getAccount, needsBankCheck } from "./lib/fundLedger";
 import { londonMidnight, londonMonth, monthAfter } from "./lib/londonCalendar";
 import { currentConstitution } from "./lib/publishConstitution";
 import { voteBlock } from "./lib/fundVoting";
+import { spendingTier } from "./lib/fundEligibility";
 
 const fund = { fundId: v.id("funds") };
 const empty = { page: [], continueCursor: "", isDone: true };
@@ -21,6 +22,7 @@ export const home = query({
   returns: v.union(v.null(), v.object({
     viewer: v.object({ roles: v.array(fundRole), agreementName: v.optional(v.string()) }),
     forecastPence: optionalMoney, cashPence: optionalMoney, reservedPence: v.number(), goalPence: v.number(),
+    protectedReservePence: optionalMoney, cashAboveReservePence: optionalMoney,
     lastMatchedDay: v.optional(v.string()), bankCheckNeeded: v.boolean(), scheduledPence: v.number(), receivedPence: v.number(),
     month: v.string(), monthDuePence: v.number(), monthReceivedPence: v.number(), needsAgreement: v.boolean(),
     next: v.union(v.null(), v.object({ at: v.number(), pence: v.number() })),
@@ -39,6 +41,8 @@ export const home = query({
     ]);
     const rules = consent.active?.rules ?? proposedFundRules;
     const scheduledPence = program?.scheduledPence ?? 0;
+    const uncommitted = account ? Math.max(0, account.balancePence - account.reservedPence) : null;
+    const protectedReservePence = uncommitted === null || !consent.active ? null : spendingTier(uncommitted, rules)?.reservePence ?? 0;
     const upcomingMonth = monthAfter(month);
     const nextMonth = program && program.firstMonth > upcomingMonth ? program.firstMonth : upcomingMonth;
     const dueAt = londonMidnight(nextMonth + "-01");
@@ -47,6 +51,8 @@ export const home = query({
       viewer: { roles: member.roles, agreementName: consent.acceptance?.fullName },
       forecastPence: account ? account.openingPence + scheduledPence - account.payoutPence : null,
       cashPence: account?.balancePence ?? null, goalPence: rules.savingsGoalPence, reservedPence: account?.reservedPence ?? 0,
+      protectedReservePence, cashAboveReservePence: uncommitted === null || protectedReservePence === null ? null
+        : Math.max(0, uncommitted - protectedReservePence),
       lastMatchedDay: account?.lastMatchedDay, bankCheckNeeded: !account || needsBankCheck(account, rules.bankCheckDays ?? 30, now),
       scheduledPence, receivedPence: account?.receivedPence ?? 0, month, monthDuePence: currentMonth?.duePence ?? 0, monthReceivedPence: movements?.receivedPence ?? 0,
       needsAgreement: consent.needsAgreement,
@@ -96,15 +102,15 @@ export const pendingVotes = query({
 });
 
 export const claims = query({
-  args: { ...fund, paginationOpts: paginationOptsValidator },
+  args: { ...fund, stage: v.optional(claimStage), paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({ id: v.id("fundClaims"), category: v.optional(claimCategory), summary: v.string(),
     status: claimStatus, submittedAt: v.optional(v.number()), requestedPence: v.optional(v.number()),
     approvedPence: v.optional(v.number()), paidPence: v.optional(v.number()), paidDay: v.optional(v.string()) })),
-  handler: async (ctx, { fundId, paginationOpts }) => {
+  handler: async (ctx, { fundId, stage, paginationOpts }) => {
     if (!await getCurrentFundMember(ctx, fundId)) return empty;
     const page = await ctx.db.query("fundClaims").withIndex("by_fund_and_public_at", (q) =>
-      q.eq("fundId", fundId).gt("publicAt", 0)).order("desc").paginate(paginationOpts);
-    return { ...page, page: await Promise.all(page.page.map(async (claim) => {
+      q.eq("fundId", fundId).gt("publicAt", 0)).order("desc").paginate({ ...paginationOpts, maximumRowsRead: 32 });
+    return { ...page, page: await Promise.all(page.page.filter((claim) => matchesClaimStage(claim.status, stage)).map(async (claim) => {
       const [vote, payout] = await Promise.all([
         claim.voteId ? ctx.db.get("fundVotes", claim.voteId) : null, claim.payoutId ? ctx.db.get("fundPayouts", claim.payoutId) : null,
       ]);

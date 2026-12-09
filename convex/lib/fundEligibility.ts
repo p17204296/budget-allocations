@@ -1,6 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { proposedFundRules } from "../constitutionRules";
+import { proposedFundRules, voteRequirement } from "../constitutionRules";
 import { contributionProgram } from "./contributionSchedule";
 import { getAccount, needsBankCheck } from "./fundLedger";
 import { calendarOffset, londonDay, londonMonth } from "./londonCalendar";
@@ -14,8 +14,13 @@ function shareOf(amount: number, percentage: number) {
 }
 
 export function yesThreshold(count: number, amount: number, exception: boolean, rules: typeof proposedFundRules) {
-  if (exception || amount > rules.supermajorityThroughPence) return count;
-  return amount <= rules.majorityThroughPence ? Math.floor(count / 2) + 1 : Math.ceil(count * rules.supermajorityPercent / 100);
+  const requirement = voteRequirement(amount, exception, rules);
+  if (requirement === "unanimous") return count;
+  return requirement === "majority" ? Math.floor(count / 2) + 1 : Math.ceil(count * rules.supermajorityPercent / 100);
+}
+
+export function spendingTier(availableCash: number, rules: typeof proposedFundRules) {
+  return [...rules.tiers].reverse().find((item) => availableCash >= item.startsAtPence);
 }
 
 async function netPaidAmounts(ctx: QueryCtx, payouts: Doc<"fundPayouts">[]) {
@@ -59,7 +64,7 @@ export async function evaluateClaim(ctx: QueryCtx, claim: Doc<"fundClaims">, now
     total + (row._id === ownReservation ? 0 : netPaid?.get(row._id) ?? row.amountPence), 0);
   const keepOwn = currentPayout?.active && currentPayout.claimId === claim._id ? currentPayout.amountPence : 0;
   const availableCash = Math.max(0, (account?.balancePence ?? 0) - (account?.reservedPence ?? 0) + keepOwn);
-  const tier = [...rules.tiers].reverse().find((item) => availableCash >= item.startsAtPence);
+  const tier = spendingTier(availableCash, rules);
   const minimumReserve = tier?.reservePence ?? 0;
   const cashAboveReserve = Math.max(0, availableCash - minimumReserve);
   const eventRemaining = netPaid ? Math.max(0, (tier?.capPence ?? 0) - sum(eventPayouts)) : 0;
@@ -79,6 +84,13 @@ export async function evaluateClaim(ctx: QueryCtx, claim: Doc<"fundClaims">, now
     requested, costShare, eventRemaining, memberRemaining, availableCash, minimumReserve, cashAboveReserve,
     maximum: reasons.length ? 0 : Math.min(requested, costShare, eventRemaining, memberRemaining, cashAboveReserve),
     version: version.version, exception, reasons,
+    cashBeforeCommitments: account?.balancePence, otherCommitments: account ? account.reservedPence - keepOwn : undefined,
+    expenseSharePercent: rules.costSharePercent,
+    votingThresholds: {
+      majorityThroughPence: rules.majorityThroughPence,
+      supermajorityThroughPence: rules.supermajorityThroughPence,
+      supermajorityPercent: rules.supermajorityPercent,
+    },
   };
   return { limits, version, rules, account };
 }

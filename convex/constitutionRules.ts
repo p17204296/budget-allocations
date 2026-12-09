@@ -19,6 +19,11 @@ export const constitutionRules = v.object({
 
 export type ConstitutionRules = Infer<typeof constitutionRules>;
 
+export function voteRequirement(amount: number, exception: boolean, rules: Pick<ConstitutionRules, "majorityThroughPence" | "supermajorityThroughPence">) {
+  if (exception || amount > rules.supermajorityThroughPence) return "unanimous";
+  return amount <= rules.majorityThroughPence ? "majority" : "supermajority";
+}
+
 export const proposedFundRules: ConstitutionRules = {
   monthlyContributionPence: 4000, savingsGoalPence: 500_000, waitingMonths: 3, costSharePercent: 75,
   rollingCapPence: 150_000, rollingMonths: 12, majorityThroughPence: 25_000, supermajorityThroughPence: 75_000,

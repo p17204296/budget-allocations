@@ -229,6 +229,7 @@ export const detail = query({
     closesAt: v.number(), version: v.number(), canVote: v.boolean(), agreementRequired: v.boolean(), ballot: v.union(v.null(), v.boolean()),
     holdReason: v.union(v.null(), v.string()), loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()),
     loanPlan: v.optional(loanPlan),
+    spending: v.object({ uncommittedPence: v.number(), minimumReservePence: v.number(), exception: v.boolean() }),
     evidence: v.array(v.object({ id: v.id("fundClaimEvidence"), filename: v.string(), mimeType: v.string() })),
   })),
   handler: async (ctx, { fundId, id }) => {
@@ -250,6 +251,7 @@ export const detail = query({
       visibility: vote.ballotVisibility ?? "anonymous",
       voters: vote.voters.length, closesAt: vote.closesAt, version: vote.limits.version, loanPence: vote.loanPence, loanTerms: vote.loanTerms,
       loanPlan: vote.loanPlan,
+      spending: { uncommittedPence: vote.limits.availableCash, minimumReservePence: vote.limits.minimumReserve, exception: vote.limits.exception },
       canVote: assigned && !ballot && !blocker && !agreementRequired && vote.status === "open" && vote.closesAt > now,
       agreementRequired, ballot: ballot?.yes ?? null,
       holdReason: blocker ?? vote.holdReason ?? claim.holdReason ?? null,

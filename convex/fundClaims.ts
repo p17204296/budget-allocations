@@ -2,21 +2,23 @@ import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { claimCategory, claimDetails, claimEvidenceLimit, claimEvidencePurpose, claimEvidenceType, claimMessageKind, claimRef, claimStatus, type ClaimDetails } from "./claimValidators";
+import { claimCategory, claimDetails, claimEvidenceLimit, claimEvidencePurpose, claimEvidenceType, claimMessageKind, claimRef, claimStage, claimStatus, matchesClaimStage, type ClaimDetails } from "./claimValidators";
+import { decisionLimits } from "./fundDecisionValidators";
 import { paginated } from "./fundValidators";
 import { claimAccess, requireClaimOwner } from "./lib/claimAccess";
 import { getActiveFundMembership, getCurrentFundMember } from "./lib/fundAccess";
 import { claimEvidenceMaxMb } from "./lib/claimEvidenceLimit";
 import { latestAcceptance, requireConstitutionConsent } from "./lib/constitutionConsent";
 import { audit, changeReserved, requireAccount } from "./lib/fundLedger";
+import { evaluateClaim } from "./lib/fundEligibility";
 
 export const list = query({
-  args: { fundId: v.id("funds"), view: v.union(v.literal("mine"), v.literal("review")), paginationOpts: paginationOptsValidator },
+  args: { fundId: v.id("funds"), view: v.union(v.literal("mine"), v.literal("review")), stage: v.optional(claimStage), paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({
     id: v.id("fundClaims"), category: v.optional(claimCategory), status: claimStatus, preview: v.string(),
     requestedPence: v.optional(v.number()), sharedWithTreasurers: v.boolean(),
   })),
-  handler: async (ctx, { fundId, view, paginationOpts }) => {
+  handler: async (ctx, { fundId, view, stage, paginationOpts }) => {
     const member = await getCurrentFundMember(ctx, fundId);
     if (!member || (view === "review" && !member.roles.includes("treasurer"))) {
       return { page: [], isDone: true, continueCursor: "" };
@@ -24,11 +26,27 @@ export const list = query({
     const rows = view === "mine"
       ? ctx.db.query("fundClaims").withIndex("by_fund_and_claimant", (q) => q.eq("fundId", fundId).eq("claimantId", member.userId))
       : ctx.db.query("fundClaims").withIndex("by_fund_and_shared", (q) => q.eq("fundId", fundId).eq("sharedWithTreasurers", true));
-    const page = await rows.order("desc").paginate(paginationOpts);
-    return { ...page, page: page.page.map((claim) => ({
+    const page = await rows.order("desc").paginate({ ...paginationOpts, maximumRowsRead: 32 });
+    return { ...page, page: page.page.filter((claim) =>
+      matchesClaimStage(claim.status, stage) && (view !== "review" || stage !== "active" || claim.claimantId !== member.userId)).map((claim) => ({
       id: claim._id, status: claim.status, preview: claim.details.description.slice(0, 120),
       category: claim.details.category, requestedPence: claim.details.requestedPence, sharedWithTreasurers: claim.sharedWithTreasurers,
     })) };
+  },
+});
+
+export const preview = query({
+  args: { ...claimRef, category: claimCategory, totalPence: v.number() },
+  returns: v.union(v.null(), decisionLimits),
+  handler: async (ctx, { fundId, id, category, totalPence }) => {
+    if (!Number.isSafeInteger(totalPence) || totalPence < 1) return null;
+    const access = await claimAccess(ctx, { fundId, id });
+    if (!access?.owner || (access.claim.status !== "draft" && access.claim.status !== "needsInformation")) return null;
+    const { claim } = access;
+    const preview = await evaluateClaim(ctx, {
+      ...claim, details: { ...claim.details, category, totalPence, requestedPence: totalPence },
+    }, Date.now());
+    return preview ? { ...preview.limits, requested: claim.details.requestedPence ?? 0 } : null;
   },
 });
 

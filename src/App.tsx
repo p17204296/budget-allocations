@@ -377,7 +377,7 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
     onAccepted={() => { toast.success("Agreement recorded."); onOpenPage("documents"); }} />;
   if (page === "claims") return <FundClaims fundId={fund.fundId} claimId={resourceId}
     onList={() => onOpenPage("claims")} onOpen={(id) => onOpenPage("claims", id)} onReviewRules={() => onOpenPage("review")} />;
-  if (page === "contributions") return <FundContributions fundId={fund.fundId} />;
+  if (page === "contributions") return <FundContributions fundId={fund.fundId} onLedger={() => onOpenPage("ledger")} />;
   if (page === "ledger") return <FundLedger fundId={fund.fundId} onHome={onHome} />;
   if (page === "reports") return <FundReports fundId={fund.fundId} month={resourceId} onHome={onHome} onOpen={(month) => onOpenPage("reports", month)} />;
   if (page === "audit") return <FundAudit fundId={fund.fundId} onHome={onHome} />;

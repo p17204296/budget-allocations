@@ -80,6 +80,27 @@ async function setup() {
 }
 
 describe("fund ledger", () => {
+  it("shows a treasurer which members paid towards the selected month", async () => {
+    const { admin, owner, voter, outsider, fundId, members, check } = await setup();
+    await check();
+    const month = "2027-04";
+    const ownerApril = (await owner.query(api.fundContributions.list, { fundId, paginationOpts: page })).page.find((obligation) => obligation.month === month);
+    const voterApril = (await voter.query(api.fundContributions.list, { fundId, paginationOpts: page })).page.find((obligation) => obligation.month === month);
+    if (!ownerApril || !voterApril) throw new Error("Expected April obligations.");
+    await admin.mutation(api.fundLedger.recordReceipt, { fundId, membershipId: members.owner, day: "2027-04-10",
+      reference: "April part payment", amountPence: 2000, allocations: [{ obligationId: ownerApril.id, amountPence: 2000 }] });
+    await admin.mutation(api.fundLedger.recordReceipt, { fundId, membershipId: members.voter, day: "2027-04-10",
+      reference: "April full payment", amountPence: 4000, allocations: [{ obligationId: voterApril.id, amountPence: 4000 }] });
+    const args = { fundId, month, paginationOpts: page };
+    expect((await admin.query(api.fundContributions.monthRoster, { ...args, payment: "paid" })).page)
+      .toMatchObject([{ membershipId: members.voter, duePence: 4000, paidPence: 4000 }]);
+    expect((await admin.query(api.fundContributions.monthRoster, { ...args, payment: "outstanding" })).page)
+      .toContainEqual(expect.objectContaining({ membershipId: members.owner, duePence: 4000, paidPence: 2000 }));
+    for (const viewer of [owner, outsider]) {
+      expect((await viewer.query(api.fundContributions.monthRoster, { ...args, payment: "all" })).page).toEqual([]);
+    }
+  });
+
   it("uses the ledger closing date, allocates partial and late receipts, and preserves originals through a reversal", async () => {
     const { admin, owner, fundId, members, check } = await setup();
     expect(await check()).toBe(await check());
@@ -219,6 +240,47 @@ describe("fund ledger", () => {
 });
 
 describe("fund voting and payouts", () => {
+  it("gives the draft owner a live ceiling from the current rules without changing the saved draft", async () => {
+    const { owner, admin, outsider, fundId, check } = await setup();
+    const ref = { fundId, id: await owner.mutation(api.fundClaims.openDraft, { fundId }) };
+    const args = { ...ref, category: "repairs" as const, totalPence: 60000 };
+    expect(await owner.query(api.fundClaims.preview, args)).toMatchObject({ maximum: 0, reasons: ["Bank check needed."] });
+    await check();
+    expect(await owner.query(api.fundClaims.preview, args)).toMatchObject({
+      maximum: 10000, costShare: 45000, expenseSharePercent: 75, cashAboveReserve: 10000, minimumReserve: 50000,
+      cashBeforeCommitments: 60000, otherCommitments: 0, version: 1, exception: false,
+    });
+    expect(await owner.query(api.fundClaims.preview, { ...args, totalPence: 10001 })).toMatchObject({ maximum: 7500 });
+    expect(await owner.query(api.fundClaims.preview, { ...args, category: "urgentTravel" })).toMatchObject({ exception: true });
+    expect(await owner.query(api.fundClaims.preview, { ...args, category: "excluded" })).toMatchObject({ maximum: 0 });
+    expect(await owner.query(api.fundClaims.preview, { ...args, totalPence: 1.5 })).toBeNull();
+    expect(await admin.query(api.fundClaims.preview, args)).toBeNull();
+    expect(await outsider.query(api.fundClaims.preview, args)).toBeNull();
+    expect(await owner.query(api.fundClaims.read, ref)).toMatchObject({ status: "draft", revision: 0, details: { description: "" } });
+  });
+
+  it("filters active and past claims without exposing private draft data or private limits to voters", async () => {
+    const { owner, voter, admin, second, check, newClaim, openVote, fundId } = await setup();
+    await check();
+    const { ref: active } = await newClaim();
+    await openVote(active);
+    const ballot = await voter.query(api.fundVotes.detail, active);
+    expect(ballot).toMatchObject({ amountPence: 8000, spending: { uncommittedPence: 60000, minimumReservePence: 50000, exception: false } });
+    expect(ballot?.spending).not.toHaveProperty("memberRemaining");
+    expect(ballot).not.toHaveProperty("limits");
+    const { ref: closed } = await newClaim();
+    const vote = await openVote(closed);
+    await admin.mutation(api.fundVotes.cast, { ...vote, yes: false });
+    await second.mutation(api.fundVotes.cast, { ...vote, yes: false });
+    const draft = await owner.mutation(api.fundClaims.openDraft, { fundId });
+    const args = { fundId, paginationOpts: page };
+    expect((await voter.query(api.fundDashboard.claims, { ...args, stage: "active" })).page.map(({ id }) => id)).toEqual([active.id]);
+    expect((await voter.query(api.fundDashboard.claims, { ...args, stage: "closed" })).page.map(({ id }) => id)).toEqual([closed.id]);
+    expect((await owner.query(api.fundClaims.list, { ...args, stage: "active", view: "mine" })).page.map(({ id }) => id))
+      .toEqual(expect.arrayContaining([active.id, draft]));
+    expect((await voter.query(api.fundClaims.list, { ...args, stage: "active", view: "review" })).page).toEqual([]);
+  });
+
   it("finds uncast votes beyond the first page and shows arrears behind more recent paid obligations", async () => {
     const { t, admin, outsider, owner, members, fundId, check, newClaim, openVote } = await setup();
     await check();

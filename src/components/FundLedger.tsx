@@ -27,9 +27,11 @@ export function FundLedger({ fundId, onHome }: FundRef & { onHome: () => void })
   const home = useQuery(api.fundDashboard.home, { fundId });
   const check = useMutation(api.fundLedger.checkBank);
   return <section className="page-stack fund-contributions" aria-labelledby="ledger-heading">
-    <PageHeader id="ledger-heading" title="Fund ledger" action={<button type="button" className="btn-secondary" onClick={onHome}>Back to fund home</button>} />
+    <PageHeader id="ledger-heading" title="Fund ledger" description="Match the recorded balance to a bank statement and record deposits the bank has received."
+      action={<button type="button" className="btn-secondary" onClick={onHome}>Back to fund home</button>} />
     {home === undefined ? <p role="status">Opening ledger…</p> : !home?.canManageLedger ? <p>Ledger unavailable.</p> : <>
       <SectionCard title={home.cashPence === null ? "Record opening balance" : "Check bank balance"} bodyClassName="fund-card-body">
+        <p>Use the closing balance from your bank statement. A matching check keeps payout decisions based on reconciled cash.</p>
         {home.cashPence !== null && <p>Recorded cash {pounds(home.cashPence)}</p>}
         <p>{home.bankCheckNeeded ? "Bank check needed" : `Last matched ${home.lastMatchedDay}`}</p>
         <FundForm label="Record bank check" submit={(data) => check({ fundId, day: field(data, "day"), bankPence: amount(data), reason: field(data, "reference") })}>
@@ -77,7 +79,9 @@ function ReceiveContribution({ fundId, replacement }: FundRef & { replacement?: 
   return replacement ? <details><summary>Post a linked replacement</summary>
     <p>Choose the member for the original payment of {pounds(replacement.amountPence)}.</p>
     {fields}
-  </details> : <SectionCard title="Record money received" bodyClassName="fund-card-body">{fields}</SectionCard>;
+  </details> : <SectionCard title="Record money received" bodyClassName="fund-card-body">
+    <p>Choose the member who paid, enter the deposit, then allocate it to the months it covers.</p>{fields}
+  </SectionCard>;
 }
 
 function RecordReceipt({ fundId, membershipId, replacement }: FundRef & { membershipId: Id<"fundMemberships">; replacement?: Receipt }) {

@@ -1,10 +1,11 @@
 import { PageHeader, SectionCard } from "./ui";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
+import { calendarOffset, londonMonth } from "../../convex/lib/londonCalendar";
 import { SaveForm } from "./SaveForm";
 
 type FundRef = { fundId: Id<"funds"> };
@@ -15,14 +16,21 @@ const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "long", year: "num
 const pounds = (pence: number) => gbp.format(pence / 100);
 const monthLabel = (month: string) => monthFormat.format(new Date(`${month}-01T12:00:00Z`));
 
-export function FundContributions({ fundId }: FundRef) {
+export function FundContributions({ fundId, onLedger }: FundRef & { onLedger: () => void }) {
   const summary = useQuery(api.fundContributions.summary, { fundId });
   const start = useMutation(api.fundContributions.start);
   return (
     <section className="page-stack fund-contributions" aria-labelledby="fund-contributions-title">
-      <PageHeader id="fund-contributions-title" title="Contributions" />
+      <PageHeader id="fund-contributions-title" title="Contributions"
+        description={summary?.canManage ? "See who has paid this month and record money that has arrived in the bank."
+          : "See what you owe and what the treasurers have recorded against your contributions."}
+        action={summary?.canManage && <button type="button" className="btn-primary" onClick={onLedger}>Open fund ledger</button>} />
       {!summary ? <p role="status">Opening contributions…</p> : (
         <>
+          {summary.canManage && summary.firstMonth && <MonthlyContributionRoster fundId={fundId} firstMonth={summary.firstMonth} />}
+          <SectionCard title="My contributions" id="my-contribution-heading" bodyClassName="fund-card-body">
+            <ContributionRecords fundId={fundId} />
+          </SectionCard>
           <SectionCard title="Contribution schedule" bodyClassName="fund-card-body">
             {summary.firstMonth ? (
               <>
@@ -40,14 +48,62 @@ export function FundContributions({ fundId }: FundRef) {
               </ContributionForm>
             )}
           </SectionCard>
-          <SectionCard title="My contributions" id="my-contribution-heading" bodyClassName="fund-card-body">
-            <ContributionRecords fundId={fundId} />
-          </SectionCard>
           {summary.canManage && summary.firstMonth && <TreasurerContributions fundId={fundId} />}
         </>
       )}
     </section>
   );
+}
+
+function MonthlyContributionRoster({ fundId, firstMonth }: FundRef & { firstMonth: string }) {
+  const [month, setMonth] = useState(() => {
+    const current = londonMonth(Date.now());
+    return current < firstMonth ? firstMonth : current;
+  });
+  const [payment, setPayment] = useState<"all" | "outstanding" | "paid">("all");
+  const validMonth = /^[2-9]\d{3}-(0[1-9]|1[0-2])$/.test(month) && month >= firstMonth;
+  const { results, status, loadMore } = usePaginatedQuery(api.fundContributions.monthRoster,
+    validMonth ? { fundId, month, payment } : "skip", { initialNumItems: 16 });
+  useEffect(() => {
+    if (!results.length && status === "CanLoadMore") loadMore(16);
+  }, [results.length, status, loadMore]);
+  function stepMonth(offset: number) {
+    if (validMonth) setMonth(calendarOffset(`${month}-01`, offset).slice(0, 7));
+  }
+  return <SectionCard title="Member payments by month" bodyClassName="fund-card-body">
+    <div className="fund-contribution-controls">
+      <div className="fund-month-controls">
+        <label>Contribution month<input className="form-input" type="month" min={firstMonth} value={month}
+          onInput={(event) => setMonth(event.currentTarget.value)} /></label>
+        <button className="btn-secondary" type="button" disabled={!validMonth || month <= firstMonth} onClick={() => stepMonth(-1)}>Previous month</button>
+        <button className="btn-secondary" type="button" disabled={!validMonth || month >= "9999-12"}
+          onClick={() => stepMonth(1)}>Next month</button>
+      </div>
+      <div className="fund-filter-row" role="group" aria-label="Payment status">
+        {([["all", "All"], ["outstanding", "Outstanding"], ["paid", "Paid"]] as const).map(([value, label]) =>
+          <button key={value} type="button" aria-pressed={payment === value} onClick={() => setPayment(value)}>{label}</button>)}
+      </div>
+    </div>
+    <p>Payments appear here after a treasurer allocates a bank receipt to the month.</p>
+    {!validMonth ? <p>Choose a month to see its contributions.</p> : results.length ? (
+      <div className="fund-payment-table">
+        <table>
+          <caption className="sr-only">Member contributions for {monthLabel(month)}</caption>
+          <thead><tr><th scope="col">Member</th><th scope="col">Paid</th><th scope="col">Outstanding</th></tr></thead>
+          <tbody>{results.map(({ id, name, duePence, paidPence }) => {
+            const remaining = Math.max(0, duePence - paidPence);
+            const label = duePence === 0 ? "Nothing due" : remaining === 0 ? "Paid" : paidPence ? "Part paid" : "Unpaid";
+            return <tr key={id}>
+              <th scope="row"><span>{name}</span><span className="fund-status-pill" data-status={remaining ? "needsInformation" : "paid"}>{label}</span></th>
+              <td>{pounds(paidPence)}</td><td>{pounds(remaining)}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
+    ) : status === "Exhausted" ? <p>No {payment === "all" ? "scheduled" : payment} contributions for {monthLabel(month)}.</p>
+      : <p role="status">Looking for payments…</p>}
+    {results.length > 0 && status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => loadMore(16)}>More members</button>}
+  </SectionCard>;
 }
 
 function ContributionRecords({ fundId, membershipId }: FundRef & { membershipId?: Id<"fundMemberships"> }) {

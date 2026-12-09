@@ -8,7 +8,6 @@ import { londonDay } from "../../convex/lib/londonCalendar";
 import { dashboardGreeting, type DashboardAccount } from "./DashboardIdentity";
 import { FundRoleLabels } from "./FundRoles";
 import { claimStatusLabels } from "./FundDecisions";
-import { SummaryCard } from "./SummaryDashboard";
 import { Card, EmptyState, Icon, PageHeader, SectionCard } from "./ui";
 import { amount, field, FundField, FundForm, pounds } from "./FundForm";
 
@@ -20,7 +19,7 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
   onRoles: () => void;
   onSetup?: () => void;
   name: string; onClaim: (id: Id<"fundClaims">) => void;
-  onPage: (page: "review" | "contributions" | "reports" | "ledger" | "audit" | "loans") => void;
+  onPage: (page: "claims" | "review" | "contributions" | "reports" | "ledger" | "audit" | "loans") => void;
 }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const home = useQuery(api.fundDashboard.home, { fundId, refreshKey });
@@ -55,35 +54,59 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
       <button type="button" className="btn-primary" onClick={onSetup}>Manage constitution</button>
     </SectionCard>}
     {home === undefined ? <div className="planner-skeleton" role="status" aria-label="Opening fund balances"><div /><div /></div> : home && (
-      <div className="overview-layout">
-        <SummaryCard icon="wallet" title="Fund balances" label="Recorded cash"
-          value={home.cashPence === null ? "—" : pounds(home.cashPence)}
-          negative={home.cashPence !== null && home.cashPence < 0}
-          status={home.bankCheckNeeded ? { needsAttention: true, text: "Bank check needed" } : undefined}>
-          <dl>
-            <div className="summary-row"><dt>Expected in the pot</dt><dd><strong>{home.forecastPence === null ? "Awaiting opening balance" : pounds(home.forecastPence)}</strong></dd></div>
-            <div className="summary-row"><dt>Set aside for approved claims</dt><dd><strong>{pounds(home.reservedPence)}</strong></dd></div>
-            <div className="summary-row"><dt>Last matched bank check</dt><dd><strong>{home.lastMatchedDay ?? "No matched check yet"}</strong></dd></div>
-          </dl>
-          {home.cashPence !== null && <div className="allocation-meter">
-            <div className="meter-track" role="progressbar" aria-label="Progress toward savings goal"
-              aria-valuenow={Math.min(home.goalPence, Math.max(0, home.cashPence))} aria-valuemax={home.goalPence}>
-              <span className="meter-saving" style={{ width: `${Math.min(100, Math.max(0, home.cashPence) / home.goalPence * 100)}%` }} />
-            </div>
-            <div className="meter-label"><span>{pounds(home.cashPence)} saved</span><span>{pounds(home.goalPence)} goal</span></div>
-          </div>}
-        </SummaryCard>
+      <div className="fund-home-grid">
         <div className="budget-groups">
-          <SectionCard title="Needs your attention" accent="amber" bodyClassName="fund-card-body">
-            {outstanding && <p>{pounds(outstanding.pence)} outstanding for {outstanding.month}.</p>}
-            {home.next && <p>Next contribution {pounds(home.next.pence)} on {formatConstitutionDate(home.next.at)}.</p>}
-            {outstanding && <button type="button" className="btn-secondary" onClick={() => onPage("contributions")}>Open contributions</button>}
+          <section className="fund-balance-overview" aria-labelledby="fund-balances-heading">
+            <div className="fund-balance-heading">
+              <h2 id="fund-balances-heading">Fund balances</h2>
+              <Icon name="wallet" />
+            </div>
+            <p className="fund-balance-label">Cash above the reserve</p>
+            <p className="fund-balance-value">{home.cashAboveReservePence == null ? "—" : pounds(home.cashAboveReservePence)}</p>
+            <p>{home.bankCheckNeeded ? "A treasurer needs to match the bank balance before new payouts can be authorised."
+              : "This cash is available before applying each claim’s constitution limits."}</p>
+            <dl className="fund-balance-figures">
+              <div><dt>Recorded bank cash</dt><dd>{home.cashPence === null ? "—" : pounds(home.cashPence)}</dd></div>
+              <div><dt>Set aside for claims</dt><dd>{pounds(home.reservedPence)}</dd></div>
+              <div><dt>Minimum reserve</dt><dd>{home.protectedReservePence == null ? "—" : pounds(home.protectedReservePence)}</dd></div>
+            </dl>
+            <details>
+              <summary>Savings goal and bank checks</summary>
+              <dl className="fund-balance-extra">
+                <div><dt>Expected balance from the schedule</dt><dd>{home.forecastPence === null ? "Awaiting opening balance" : pounds(home.forecastPence)}</dd></div>
+                <div><dt>Last matched bank check</dt><dd>{home.lastMatchedDay ?? "No matched check yet"}</dd></div>
+              </dl>
+              {home.cashPence !== null && <div className="allocation-meter">
+                <div className="meter-track" role="progressbar" aria-label="Progress toward savings goal"
+                  aria-valuenow={Math.min(home.goalPence, Math.max(0, home.cashPence))} aria-valuemax={home.goalPence}>
+                  <span className="meter-saving" style={{ width: `${Math.min(100, Math.max(0, home.cashPence) / home.goalPence * 100)}%` }} />
+                </div>
+                <div className="meter-label"><span>{pounds(home.cashPence)} saved</span><span>{pounds(home.goalPence)} goal</span></div>
+              </div>}
+            </details>
+          </section>
+          <SectionCard title="Contributions this month" bodyClassName="fund-card-body">
+            <dl className="fund-rule-lines">
+              <div><dt>Scheduled</dt><dd>{pounds(home.monthDuePence)}</dd></div>
+              <div><dt>Deposits recorded</dt><dd>{pounds(home.monthReceivedPence)}</dd></div>
+            </dl>
+            <button type="button" className="btn-secondary" onClick={() => onPage("contributions")}>
+              {home.canManageLedger ? "Check member payments" : "See my contributions"}
+            </button>
+          </SectionCard>
+        </div>
+        <div className="budget-groups">
+          <SectionCard title="What to do next" bodyClassName="fund-card-body fund-next-actions">
             {vote && <button type="button" className="btn-secondary" onClick={() => onClaim(vote)}>Review a vote</button>}
             {home.needsAgreement && <button type="button" className="btn-secondary" onClick={() => onPage("review")}>Review constitution</button>}
+            {outstanding && <p>Your contribution has {pounds(outstanding.pence)} outstanding for {outstanding.month}.</p>}
+            {home.next && <p>Next contribution is {pounds(home.next.pence)} on {formatConstitutionDate(home.next.at)}.</p>}
             {!outstanding && !home.next && !vote && !home.needsAgreement && <p>{checkingAttention ? "Checking for updates…" : "You’re up to date."}</p>}
+            <button type="button" className="btn-secondary" onClick={() => onPage("claims")}>{home.canManageLedger ? "Open the claim queue" : "Request support or view claims"}</button>
+            {home.canManageLedger && <button type="button" className="btn-secondary" onClick={() => onPage("ledger")}>Record a receipt or bank check</button>}
           </SectionCard>
-          <SectionCard title="Recent activity" accent="mint" bodyClassName="fund-card-body">
-            <p>This month · {pounds(home.monthDuePence)} scheduled · {pounds(home.monthReceivedPence)} received</p>
+          <SectionCard title="Recent claim activity" bodyClassName="fund-card-body">
+            {!home.latest.length && <p>Member proposals and closed claims will appear here.</p>}
             {home.latest.length > 0 && <ul className="manager-list">{home.latest.map((item) => <li className="money-row" key={item.id}>
               <div className="money-row-main">
                 <span className="item-mark savings" />

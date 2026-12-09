@@ -9,4 +9,8 @@ export const decisionLimits = v.object({
   requested: v.number(), costShare: v.number(), eventRemaining: v.number(), memberRemaining: v.number(),
   availableCash: v.number(), minimumReserve: v.number(), cashAboveReserve: v.number(), maximum: v.number(),
   version: v.number(), exception: v.boolean(), reasons: v.array(v.string()),
+  cashBeforeCommitments: v.optional(v.number()), otherCommitments: v.optional(v.number()), expenseSharePercent: v.optional(v.number()),
+  votingThresholds: v.optional(v.object({
+    majorityThroughPence: v.number(), supermajorityThroughPence: v.number(), supermajorityPercent: v.number(),
+  })),
 });

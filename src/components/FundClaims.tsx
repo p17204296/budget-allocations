@@ -1,16 +1,18 @@
-import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { useAction, useMutation, usePaginatedQuery, useQuery, type PaginationStatus } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useState, type ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { claimCategories, claimEvidenceLimit, type ClaimDetails } from "../../convex/claimValidators";
+import { claimCategories, claimEvidenceLimit, type ClaimDetails, type ClaimStage } from "../../convex/claimValidators";
 import { PdfPreview } from "./PdfPreview";
 import { SaveForm } from "./SaveForm";
 import { useManualFormPending } from "./FloatingSave";
 import { useMemberConstitutionStatus } from "./FundConstitution";
 import { ConfirmDialog, PageHeader, SectionCard } from "./ui";
-import { claimStatusLabels as statusLabel, FundDecision } from "./FundDecisions";
+import { claimStatusLabels as statusLabel, FundDecision, TreasurerLimitPreview } from "./FundDecisions";
+import { FundClaimGuidance } from "./FundClaimGuidance";
+import { pounds } from "./FundForm";
 
 type Claim = NonNullable<FunctionReturnType<typeof api.fundClaims.read>>;
 type ClaimRef = { fundId: Id<"funds">; id: Id<"fundClaims"> };
@@ -28,13 +30,17 @@ export function FundClaims({ fundId, claimId, onList, onOpen, onReviewRules }: {
   const claim = useQuery(api.fundClaims.read, claimId ? { fundId, id: claimId } : "skip");
   return (
     <section className="page-stack fund-claims" aria-labelledby="fund-claims-heading">
-      <PageHeader id="fund-claims-heading" title={claimId ? "Claim details" : "Claims"}
+      <PageHeader id="fund-claims-heading" title={claimId ? claim?.status === "draft" && claim.owner ? "Prepare your claim" : "Claim details" : "Claims"}
+        description={!claimId && "Request help with an expense, follow a claim, or review a proposal for the fund."}
         action={claimId ? <button className="btn-secondary" type="button" onClick={onList}>Back to claims</button>
           : <StartClaimButton fundId={fundId} onOpen={onOpen} />} />
       {!claimId ? <ClaimLists fundId={fundId} onOpen={onOpen} /> : claim === undefined ? <p role="status">Opening claim…</p>
         : claim === null ? <SharedClaim fundId={fundId} claimId={claimId} />
-        : <><ClaimDetail key={claim.id} fundId={fundId} claim={claim} onReviewRules={onReviewRules} />
-          <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} /></>}
+        : <>
+          {claim.status === "voting" && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
+          <ClaimDetail key={claim.id} fundId={fundId} claim={claim} onReviewRules={onReviewRules} />
+          {claim.status !== "voting" && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
+        </>}
     </section>
   );
 }
@@ -51,7 +57,7 @@ function StartClaimButton({ fundId, onOpen }: { fundId: Id<"funds">; onOpen: (id
         void openDraft({ fundId }).then(onOpen).catch((reason: unknown) => {
           setError(errorMessage(reason, "Couldn’t open a draft. Try again."));
         }).finally(() => setBusy(false));
-      }}>Start or continue a claim</button>
+      }}><span>{busy ? "Opening draft…" : "Start or continue a claim"}</span></button>
       {error && <p role="alert">{error}</p>}
     </>
   );
@@ -59,27 +65,53 @@ function StartClaimButton({ fundId, onOpen }: { fundId: Id<"funds">; onOpen: (id
 
 function ClaimLists({ fundId, onOpen }: { fundId: Id<"funds">; onOpen: (id: Id<"fundClaims">) => void }) {
   const canReview = useQuery(api.fundClaims.canReview, { fundId });
+  const [scope, setScope] = useState<"mine" | "review" | "shared" | null>(null);
+  const [stage, setStage] = useState<ClaimStage>("active");
+  const view = scope === "review" && !canReview ? "mine" : scope ?? (canReview ? "review" : "mine");
+  const scopes = canReview ? (["review", "mine", "shared"] as const) : (["mine", "shared"] as const);
+  const names = { mine: "My claims", review: "Treasurer review", shared: "Shared with the fund" };
+  const guidance = {
+    mine: "Follow your request from draft to payment. A treasurer checks the details before members receive a proposal.",
+    review: "Check the evidence and constitution limits, then put an eligible amount to members for a vote.",
+    shared: "See proposals shared with members, cast any vote you’re eligible for, and look up past decisions.",
+  };
   return <>
-    <ClaimList fundId={fundId} view="mine" onOpen={onOpen} />
-    <SharedClaimList fundId={fundId} onOpen={onOpen} />
-    {canReview && <ClaimList fundId={fundId} view="review" onOpen={onOpen} />}
+    <div className="fund-claim-filters">
+      <div className="fund-filter-row" role="group" aria-label="Claim view">
+        {scopes.map((option) => <button key={option} type="button" aria-pressed={view === option}
+          onClick={() => { setScope(option); setStage("active"); }}>{names[option]}</button>)}
+      </div>
+      <p>{guidance[view]}</p>
+      <div className="fund-filter-row" role="group" aria-label="Claim status">
+        {([["active", "Active"], ["approved", "Approved"], ["closed", "Declined or withdrawn"], ["all", "All"]] as const)
+          .map(([value, label]) => <button key={value} type="button" aria-pressed={stage === value} onClick={() => setStage(value)}>{label}</button>)}
+      </div>
+    </div>
+    {view === "shared" ? <SharedClaimList fundId={fundId} stage={stage} onOpen={onOpen} />
+      : <ClaimList fundId={fundId} view={view} stage={stage} onOpen={onOpen} />}
+    <details className="fund-inline-guide">
+      <summary>How a claim moves through the fund</summary>
+      <ol>
+        <li><strong>Request support.</strong> Describe the expense, check the limits and attach an estimate, invoice or receipt.</li>
+        <li><strong>Review the request.</strong> A treasurer checks the facts and can ask you for more information.</li>
+        <li><strong>Vote on the proposal.</strong> Members see a summary, proposed amount and the effect on the fund.</li>
+        <li><strong>Record payment.</strong> If the vote passes, treasurers set aside and verify the payment before it shows as paid.</li>
+      </ol>
+    </details>
   </>;
 }
 
-function SharedClaimList({ fundId, onOpen }: { fundId: Id<"funds">; onOpen: (id: Id<"fundClaims">) => void }) {
-  const history = usePaginatedQuery(api.fundDashboard.claims, { fundId }, { initialNumItems: 12 });
-  return <SectionCard title="Shared claim history" bodyClassName="fund-card-body">
-    {!history.results.length && <p>No proposals have been shared.</p>}
-    <ul className="fund-admin-list">{history.results.map((item) => <li key={item.id}>
-      <strong>{item.summary}</strong>
-      <p>{statusLabel[item.status]}{item.category ? ` · ${claimCategories[item.category]}` : ""}</p>
-      <p>{item.requestedPence === undefined ? "" : `Requested ${money.format(item.requestedPence / 100)}. `}
-        {item.paidPence !== undefined ? `Paid ${money.format(item.paidPence / 100)} on ${item.paidDay}.` :
-          item.approvedPence !== undefined ? `Approved ${money.format(item.approvedPence / 100)}.` : ""}</p>
-      <button type="button" className="btn-secondary" onClick={() => onOpen(item.id)}>Open shared claim</button>
-    </li>)}</ul>
-    {history.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => history.loadMore(12)}>Earlier claims</button>}
-  </SectionCard>;
+type ClaimListProps = { fundId: Id<"funds">; stage: ClaimStage; onOpen: (id: Id<"fundClaims">) => void };
+
+function SharedClaimList({ fundId, stage, onOpen }: ClaimListProps) {
+  const { results, status, loadMore } = usePaginatedQuery(api.fundDashboard.claims, { fundId, stage }, { initialNumItems: 12 });
+  return <ClaimResults count={results.length} status={status} loadMore={loadMore} stage={stage}>
+    {results.map((item) => <ClaimRow key={item.id} status={item.status} title={item.summary}
+      amount={item.paidPence ?? item.approvedPence ?? item.requestedPence}
+      amountLabel={item.paidPence !== undefined ? "Paid" : item.approvedPence !== undefined ? "Approved" : "Requested"}
+      description={item.category && claimCategories[item.category]} onOpen={() => onOpen(item.id)}
+      action={item.status === "voting" ? "Review proposal" : "View claim"} />)}
+  </ClaimResults>;
 }
 
 function SharedClaim({ fundId, claimId }: { fundId: Id<"funds">; claimId: string }) {
@@ -93,26 +125,46 @@ function SharedClaim({ fundId, claimId }: { fundId: Id<"funds">; claimId: string
   </>;
 }
 
-function ClaimList({ fundId, view, onOpen }: { fundId: Id<"funds">; view: "mine" | "review"; onOpen: (id: Id<"fundClaims">) => void }) {
-  const { results, status, loadMore } = usePaginatedQuery(api.fundClaims.list, { fundId, view }, { initialNumItems: 12 });
-  return (
-    <SectionCard title={view === "mine" ? "My claims" : "Shared with treasurers"} id={`claim-list-${view}`} bodyClassName="fund-card-body">
-      {status === "LoadingFirstPage" ? <p role="status">Loading claims…</p> : !results.length ? <p>No claims here yet.</p> : (
-        <ul className="fund-admin-list">
-          {results.map((claim) => (
-            <li key={claim.id}>
-              <strong>{claim.category ? claimCategories[claim.category] : "Uncategorised claim"}</strong>
-              <p>{statusLabel[claim.status]}{claim.status === "draft" && claim.sharedWithTreasurers ? " · Help requested" : ""}
-                {claim.requestedPence ? ` · ${money.format(claim.requestedPence / 100)} requested` : ""}</p>
-              {claim.preview && <p>{claim.preview}{claim.preview.length === 120 ? "…" : ""}</p>}
-              <button type="button" className="btn-secondary" onClick={() => onOpen(claim.id)}>Open claim</button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => loadMore(12)}>More claims</button>}
-    </SectionCard>
-  );
+function ClaimList({ fundId, stage, view, onOpen }: ClaimListProps & { view: "mine" | "review" }) {
+  const { results, status, loadMore } = usePaginatedQuery(api.fundClaims.list, { fundId, view, stage }, { initialNumItems: 12 });
+  return <ClaimResults count={results.length} status={status} loadMore={loadMore} stage={stage}>
+    {results.map((claim) => <ClaimRow key={claim.id} status={claim.status}
+      title={claim.category ? claimCategories[claim.category] : "Expense details to complete"}
+      description={claim.preview && `${claim.preview}${claim.preview.length === 120 ? "…" : ""}`}
+      amount={claim.requestedPence} amountLabel="Requested" onOpen={() => onOpen(claim.id)}
+      action={view === "review" ? "Review claim" : claim.status === "draft" ? "Continue draft" : "View claim"}
+      statusText={claim.status === "draft" && claim.sharedWithTreasurers ? "Help requested" : undefined} />)}
+  </ClaimResults>;
+}
+
+function ClaimResults({ count, status, loadMore, stage, children }: {
+  count: number; status: PaginationStatus; loadMore: (count: number) => void; stage: ClaimStage; children: ReactNode;
+}) {
+  useEffect(() => {
+    if (!count && status === "CanLoadMore") loadMore(12);
+  }, [count, status, loadMore]);
+  const labels = { active: "Active claims", approved: "Approved claims", closed: "Declined or withdrawn claims", all: "All claims" };
+  return <section className="fund-claim-results" aria-label={labels[stage]}>
+    {count ? <ul className="fund-claim-rows" role="list">{children}</ul>
+      : status === "Exhausted" ? <p>No {labels[stage].toLowerCase().replace(/^all /, "")} to show.</p>
+      : <p role="status">Looking for matching claims…</p>}
+    {count > 0 && status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => loadMore(12)}>More claims</button>}
+  </section>;
+}
+
+function ClaimRow({ status, title, description, amount, amountLabel, action, onOpen, statusText }: {
+  status: Claim["status"]; title: string; description?: string; amount?: number; amountLabel: string;
+  action: string; onOpen: () => void; statusText?: string;
+}) {
+  return <li className="fund-claim-row" data-status={status}>
+    <div className="fund-claim-row-detail">
+      <span className="fund-status-pill" data-status={status}>{statusText ?? statusLabel[status]}</span>
+      <h3>{title}</h3>
+      {description && <p>{description}</p>}
+    </div>
+    {amount !== undefined && <div className="fund-claim-row-amount"><span>{amountLabel}</span><strong>{pounds(amount)}</strong></div>}
+    <button type="button" className="btn-secondary" onClick={onOpen}>{action}</button>
+  </li>;
 }
 
 function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; claim: Claim; onReviewRules: () => void }) {
@@ -124,8 +176,13 @@ function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; cl
   const editing = claim.owner && (claim.status === "draft" || claim.status === "needsInformation");
   return (
     <>
-      <p role="status">{statusLabel[claim.status]}</p>
-      {claim.claimant && <p>Claim from {claim.claimant}</p>}
+      <div className="fund-claim-context">
+        <span className="fund-status-pill" data-status={claim.status} role="status">{statusLabel[claim.status]}</span>
+        {claim.claimant && <p>Claim from {claim.claimant}</p>}
+        {editing && <p>{claim.status === "draft" ? "Check what the fund could cover, add evidence, then send your request to the treasurers."
+          : "Update the details requested by your treasurer, save, then reply to send the claim back for review."}</p>}
+      </div>
+      {!claim.owner && claim.submittedAt && <TreasurerLimitPreview fundId={fundId} id={claim.id} status={claim.status} />}
       {editing ? <ClaimDraft claim={claim} fundId={fundId} locked={claim.status === "needsInformation" && sendingMessage} /> : <ClaimSummary details={claim.details} />}
       <ClaimEvidence claim={claim} fundId={fundId} />
       {editing && claim.status === "draft" && <SubmitClaim claim={claim} fundId={fundId} onReviewRules={onReviewRules} />}
@@ -153,12 +210,25 @@ function amountPence(value: FormDataEntryValue | null) {
   return amount;
 }
 
+function previewPence(value: string) {
+  try { return amountPence(value); }
+  catch { return undefined; }
+}
+
 function ClaimDraft({ claim, fundId, locked }: { claim: Claim; fundId: Id<"funds">; locked: boolean }) {
   const save = useMutation(api.fundClaims.saveDraft);
   const [initial, setInitial] = useState({ revision: claim.revision, details: claim.details });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [category, setCategory] = useState(claim.details.category ?? "");
+  const [cost, setCost] = useState(claim.details.totalPence === undefined ? "" : (claim.details.totalPence / 100).toFixed(2));
+  const [request, setRequest] = useState(claim.details.requestedPence === undefined ? "" : (claim.details.requestedPence / 100).toFixed(2));
+  const costPence = previewPence(cost);
+  const deferredCostPence = useDeferredValue(costPence);
+  const limits = useQuery(api.fundClaims.preview, isClaimCategory(category) && deferredCostPence !== undefined
+    ? { fundId, id: claim.id, category, totalPence: deferredCostPence } : "skip");
+  const requestedPence = previewPence(request);
 
   async function saveDetails(form: HTMLFormElement) {
     const data = new FormData(form);
@@ -185,26 +255,44 @@ function ClaimDraft({ claim, fundId, locked }: { claim: Claim; fundId: Id<"funds
 
   const { details } = initial;
   return (
-    <SectionCard title="Expense details">
+    <div className="fund-draft-layout">
+    <SectionCard title="Expense details" subtitle="Step 1 of 3">
       <SaveForm key={initial.revision} className="fund-form" saveTitle="Claim draft" saveLabel="Save draft" saving={busy} inert={locked || busy}
         onSubmit={(event) => { event.preventDefault(); void saveDetails(event.currentTarget); }}>
-        <p>Urgent repairs, medical or dental expenses, funeral costs and insurance excess are usually eligible. Job loss, urgent travel and essential appliances are considered case by case.</p>
-        <p>Holidays, parties, routine servicing, fines, business investments, ordinary bills and debt repayments are excluded.</p>
-        <label>Expense category<select className="form-input" name="category" defaultValue={details.category ?? ""}>
+        <label>Expense category<select className="form-input" name="category" value={category} onChange={(event) => {
+          const value = event.target.value;
+          setCategory(isClaimCategory(value) ? value : "");
+        }}>
           <option value="">Choose a category</option>
           {categoryEntries.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
+        <details className="fund-inline-help"><summary>What expenses can I claim?</summary>
+          <p>Urgent repairs, medical or dental costs, funerals and insurance excess are normally eligible. Job loss, urgent travel and essential appliances require an exception vote.</p>
+          <p>Holidays, parties, routine servicing, fines, business investments, ordinary bills and debt repayments are excluded.</p>
+        </details>
         <label>Expense date<input className="form-input" type="date" name="date" defaultValue={details.expenseDate} /></label>
-        <label>Brief explanation<textarea className="form-input" rows={4} maxLength={2000} name="description" defaultValue={details.description} /></label>
+        <label>Brief explanation<textarea className="form-input" rows={3} maxLength={2000} name="description"
+          placeholder="What happened, and what would the fund help you cover?" defaultValue={details.description} /></label>
+        <div className="fund-expense-amounts">
         <label>Total cost (£)<input className="form-input" name="total" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"
-          defaultValue={details.totalPence === undefined ? "" : (details.totalPence / 100).toFixed(2)} /></label>
+          value={cost} onChange={(event) => setCost(event.target.value)} /></label>
         <label>Amount requested (£)<input className="form-input" name="requested" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"
-          defaultValue={details.requestedPence === undefined ? "" : (details.requestedPence / 100).toFixed(2)} /></label>
+          value={request} onChange={(event) => setRequest(event.target.value)} /></label>
+        </div>
         <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Saving…" : "Save draft"}</button>
         {error && <p role="alert">{error}</p>}
         {message && <p role="status">{message}</p>}
       </SaveForm>
     </SectionCard>
+    <SectionCard title="Check your request" bodyClassName="fund-card-body">
+      {!category || costPence === undefined ? <p>Choose an expense category and enter the total cost to see what you can request and how it would affect the fund.</p>
+        : deferredCostPence !== costPence || limits === undefined ? <p role="status">Checking the current limits…</p>
+        : limits === null ? <p>The fund needs a current constitution before it can estimate support.</p>
+        : <FundClaimGuidance limits={limits} requested={requestedPence} draft
+          onUseMaximum={locked || busy ? undefined : () => setRequest((limits.maximum / 100).toFixed(2))} />}
+      {request && requestedPence === undefined && <p>Enter your request in pounds and pence.</p>}
+    </SectionCard>
+    </div>
   );
 }
 
@@ -231,16 +319,22 @@ function SubmitClaim({ claim, fundId, onReviewRules }: { claim: Claim; fundId: I
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const { category, expenseDate, description, totalPence, requestedPence } = claim.details;
+  const detailsReady = Boolean(category && expenseDate && description && totalPence && requestedPence &&
+    requestedPence <= totalPence);
+  const evidenceReady = claim.evidence.some((file) => file.purpose === undefined);
 
   return (
-    <SectionCard title="Submit for review" bodyClassName="fund-card-body fund-form">
+    <SectionCard title="Submit for review" subtitle="Step 3 of 3" bodyClassName="fund-card-body fund-form">
+      {!detailsReady && <p>Complete and save the expense details. The amount requested must be within the total expense.</p>}
+      {!evidenceReady && <p>Add an estimate, invoice or receipt in Supporting evidence.</p>}
       <p>Only you and active treasurers can open the description and evidence at this stage. Remove account numbers and any personal information the treasurers don’t need.</p>
       {consent?.needsAgreement && <button type="button" className="btn-secondary" onClick={onReviewRules}>Review and agree to the constitution</button>}
       {consent && !consent.activeId && <p>The fund must publish a constitution before you can submit a claim.</p>}
       {dirty && <p>Save your changes before submitting.</p>}
       <label className="claim-checkbox"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
         I’ve reviewed my evidence and understand who can see it.</label>
-      <button type="button" className="btn-primary" disabled={!consent?.activeId || consent.needsAgreement || !confirmed || dirty || busy}
+      <button type="button" className="btn-primary" disabled={!consent?.activeId || consent.needsAgreement || !detailsReady || !evidenceReady || !confirmed || dirty || busy}
         onClick={() => {
           setBusy(true);
           setError("");
@@ -282,7 +376,7 @@ function ClaimEvidence({ claim, fundId }: { claim: Claim; fundId: Id<"funds"> })
   }
 
   return (
-    <SectionCard title="Supporting evidence" bodyClassName="fund-card-body">
+    <SectionCard title="Supporting evidence" subtitle={claim.owner && claim.status === "draft" ? "Step 2 of 3" : undefined} bodyClassName="fund-card-body">
       {canAttach && (
         <form className="fund-form" onSubmit={(event) => { event.preventDefault(); void attach(event.currentTarget); }}>
           <label>Estimate, invoice or receipt<input type="file" name="evidence" accept=".pdf,.jpeg,.jpg,.png" required

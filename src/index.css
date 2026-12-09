@@ -101,6 +101,97 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .fund-admin-roles > label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 @media (min-width: 800px) { .fund-administration { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
+.fund-home-grid, .fund-draft-layout { display: grid; gap: 16px; align-items: start; min-width: 0; }
+.fund-home-grid > *, .fund-draft-layout > * { min-width: 0; }
+.fund-balance-overview {
+  display: grid; gap: 14px; padding: clamp(19px, 4vw, 30px); border-radius: 20px;
+  background: #143b3d; color: #f0fbf8; overflow-wrap: anywhere;
+}
+.fund-balance-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fund-balance-heading h2 { font-size: 18px; font-weight: 650; }
+.fund-balance-heading svg { color: #abe2cc; flex: none; }
+.fund-balance-overview > p:not(.fund-balance-value) { color: #c6e3dc; max-width: 52ch; }
+.fund-balance-label { font-size: 13px; margin-top: 5px; }
+.fund-balance-value { font-family: Georgia, serif; font-size: clamp(34px, 8vw, 52px); line-height: 1.12; }
+.fund-balance-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid #467170; padding-block: 14px; gap: 10px; }
+.fund-balance-figures dt, .fund-balance-extra dt { font-size: 12px; line-height: 1.35; color: #d3ebe5; }
+.fund-balance-figures dd, .fund-balance-extra dd { margin-top: 5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fund-balance-overview summary { color: #cdeae0; cursor: pointer; padding-block: 10px; font-size: 13px; }
+.fund-balance-extra { display: grid; gap: 10px; }
+.fund-balance-overview .meter-label { color: #d3ebe5; }
+.fund-next-actions button { text-align: left; white-space: normal; }
+.fund-claim-filters { display: grid; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+.fund-claim-filters p, .fund-claim-context p, .fund-claim-row-detail p { color: var(--ink-soft); max-width: 65ch; }
+.fund-filter-row { display: flex; flex-wrap: wrap; gap: 7px; }
+.fund-filter-row button { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); padding: 7px 12px; background: var(--surface); font-size: 13px; font-weight: 650; text-align: left; }
+.fund-filter-row button[aria-pressed="true"] { background: #143b3d; border-color: #143b3d; color: #f0fbf8; }
+.fund-claim-context, .fund-claim-results, .fund-claim-rows { display: grid; gap: 10px; }
+.fund-claim-rows { list-style: none; }
+.fund-claim-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 14px; row-gap: 10px;
+  padding: 15px; border: 1px solid var(--line); border-left: 4px solid #83acaa; border-radius: 12px; background: var(--surface);
+}
+.fund-claim-row[data-status="submitted"], .fund-claim-row[data-status="voting"] { border-left-color: #337f79; }
+.fund-claim-row[data-status="needsInformation"], .fund-claim-row[data-status="paymentHold"] { border-left-color: #a8782e; }
+.fund-claim-row-detail { display: grid; gap: 5px; min-width: 0; }
+.fund-claim-row h3, .fund-ballot-heading h3 { font-weight: 700; line-height: 1.35; }
+.fund-claim-row-detail p { font-size: 13px; }
+.fund-claim-row-amount { display: grid; gap: 2px; font-variant-numeric: tabular-nums; }
+.fund-claim-row-amount span { font-size: 12px; color: var(--ink-soft); }
+.fund-claim-row-amount strong { font-size: clamp(16px, 4vw, 22px); line-height: 1.25; }
+.fund-claim-row button { grid-column: 1 / -1; justify-self: start; }
+.fund-claim-results > button { justify-self: start; }
+.fund-status-pill { display: inline-block; width: fit-content; padding: 3px 9px; border-radius: 99px; background: #e9eeeb; color: #354b44; font-size: 12px; font-weight: 700; }
+.fund-status-pill:is([data-status="voting"], [data-status="submitted"]) { background: #e0eeef; color: #164b50; }
+.fund-status-pill:is([data-status="needsInformation"], [data-status="paymentHold"], [data-status="held"]) { background: #fff0d4; color: #684311; }
+.fund-status-pill:is([data-status="approved"], [data-status="paid"]) { background: #dff0e5; color: #24533b; }
+.fund-status-pill[data-status="declined"] { background: #f8e4e5; color: #833339; }
+.fund-inline-guide { border: 1px solid var(--line); border-radius: 12px; padding: 4px 12px 8px; background: var(--surface); }
+.fund-inline-guide ol { display: grid; gap: 8px; margin: 4px 0 8px; padding-inline-start: 21px; }
+.fund-inline-guide summary, .fund-inline-help summary, .fund-rule-breakdown summary { cursor: pointer; padding-block: 9px; font-weight: 650; }
+.fund-inline-help p + p { margin-top: 5px; }
+.fund-expense-amounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.fund-rule-check { min-width: 0; display: grid; gap: 11px; }
+.fund-rule-result { display: flex; align-items: center; gap: 10px; border-radius: 9px; padding: 11px; background: #e1f0e8; color: #204f3d; }
+.fund-rule-check[data-tone="warning"] .fund-rule-result { background: #fff0d4; color: #684311; }
+.fund-rule-check[data-tone="exception"] .fund-rule-result { background: #ecedf8; color: #384471; }
+.fund-rule-result svg { width: 22px; height: 22px; flex: none; }
+.fund-rule-result h3 { font-size: 17px; font-weight: 750; line-height: 1.3; }
+.fund-rule-result p { font-size: 12px; }
+.fund-rule-totals, .fund-impact dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fund-rule-totals > div, .fund-impact dl > div { min-width: 0; padding: 9px; border-radius: 7px; background: #edf3f1; }
+.fund-rule-totals dt, .fund-impact dt { color: #405e58; font-size: 12px; line-height: 1.3; }
+.fund-rule-totals dd, .fund-impact dd { margin-top: 4px; font-weight: 750; font-size: clamp(14px, 3.5vw, 20px); font-variant-numeric: tabular-nums; }
+.fund-rule-reasons { padding-left: 20px; list-style: disc; }
+.fund-rule-lines { display: grid; font-variant-numeric: tabular-nums; }
+.fund-rule-lines > div { display: flex; justify-content: space-between; align-items: baseline; gap: 6px 12px; border-top: 1px solid var(--line-soft); padding-block: 7px; }
+.fund-rule-lines dd { font-weight: 700; flex-shrink: 0; }
+.fund-rule-breakdown > p { margin-top: 6px; color: var(--ink-soft); }
+.fund-impact { display: grid; gap: 8px; }
+.fund-impact h3, .fund-ballot-evidence h3 { font-weight: 700; }
+.fund-impact dl { grid-template-columns: 1fr; gap: 4px; }
+.fund-impact dl > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 3px 8px; }
+.fund-impact dd { margin-top: 0; white-space: nowrap; }
+.fund-impact dl > div:last-child { background: #d6eae6; }
+.fund-impact > p { color: var(--ink-soft); font-size: 13px; }
+.fund-ballot-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 9px 20px; }
+.fund-ballot-heading h3 { margin-top: 6px; font-size: 19px; }
+.fund-contribution-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.fund-contribution-controls label { display: grid; gap: 3px; max-width: 100%; }
+.fund-month-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 7px; }
+.fund-month-controls button { min-height: 44px; }
+.fund-payment-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.fund-payment-table :is(th, td) { border-bottom: 1px solid var(--line-soft); text-align: right; padding: 9px 3px; overflow-wrap: anywhere; }
+.fund-payment-table th:first-child { text-align: left; }
+.fund-payment-table thead th { color: var(--ink-soft); font-size: 12px; }
+.fund-payment-table th[scope="row"] > span:first-child { display: block; }
+.fund-payment-table th[scope="row"] .fund-status-pill { margin-top: 3px; }
+@media (min-width: 800px) {
+  .fund-home-grid, .fund-draft-layout { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .fund-claim-row { grid-template-columns: minmax(0, 1fr) minmax(100px, auto) auto; }
+  .fund-claim-row button { grid-column: 3; }
+}
+
 .constitution-document { display: grid; gap: 14px; margin: 14px 0; }
 .constitution-document h2, .constitution-section h3 {
   font-family: Georgia, "Times New Roman", serif;
