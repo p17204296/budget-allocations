@@ -1,4 +1,5 @@
 import type { ClaimNextAction, ClaimNextStep } from "../../convex/claimValidators";
+import type { PayoutReviewMode } from "../../convex/fundDecisionValidators";
 
 function listNames(names: string[], conjunction: "and" | "or") {
   return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} ${conjunction} ${names[names.length - 1]}`;
@@ -17,11 +18,11 @@ const actions = {
   confirmPayment: { role: "a second treasurer", instruction: "check the transfer evidence and mark the claim as paid", label: "Check and mark paid", target: "claim-confirm-payment" },
   confirmPaymentOnHold: { role: "a second treasurer", instruction: "check the bank and the transfer evidence, then mark the claim as paid if the money went out", label: "Check the transfer", target: "claim-confirm-payment" },
   resetPayment: { role: "a treasurer", instruction: "reset the preparation so another treasurer can take over", label: "Go to payment preparation", target: "claim-reset-payment" },
-  assignTreasurer: { role: "a fund administrator", instruction: "assign an eligible treasurer in Fund Settings", label: "Open Fund Settings" },
+  assignTreasurer: { role: "a fund administrator", instruction: "review the treasurer roles and payment checks in Fund Settings", label: "Open Fund Settings" },
 } satisfies Record<ClaimNextAction, { role: string; instruction: string; label: string; target?: string }>;
 
-export function FundClaimNextStep({ step, onReviewRules, onFundSettings }: {
-  step: ClaimNextStep; onReviewRules: () => void; onFundSettings: () => void;
+export function FundClaimNextStep({ step, paymentReviewMode, onReviewRules, onFundSettings }: {
+  step: ClaimNextStep; paymentReviewMode?: PayoutReviewMode; onReviewRules: () => void; onFundSettings: () => void;
 }) {
   if (step.kind === "finishVote") return <p>Voting has ended. The app is recording the outcome.</p>;
   if (step.kind === "vote") {
@@ -36,11 +37,14 @@ export function FundClaimNextStep({ step, onReviewRules, onFundSettings }: {
     </div>;
   }
   const action = actions[step.kind];
+  const solo = paymentReviewMode === "oneTreasurer";
+  const instruction = solo && step.kind === "preparePayment" ? "check and save the receiving bank account name before sending the transfer" : action.instruction;
+  const role = solo && (step.kind === "confirmPayment" || step.kind === "confirmPaymentOnHold") ? "a treasurer" : action.role;
   const contacts = step.morePeople && step.names.length ? [...step.names, `another eligible ${step.kind === "assignTreasurer" ? "administrator" : "treasurer"}`] : step.names;
-  const contact = contacts.length ? listNames(contacts, "or") : action.role;
+  const contact = contacts.length ? listNames(contacts, "or") : role;
   return <div className="fund-timeline-next">
-    <p>{step.canAct ? <><strong>Your next step</strong> is to {action.instruction}.</>
-      : <><strong>Waiting for {contact}</strong> to {action.instruction}.</>}</p>
+    <p>{step.canAct ? <><strong>Your next step</strong> is to {instruction}.</>
+      : <><strong>Waiting for {contact}</strong> to {instruction}.</>}</p>
     {step.canAct && ("target" in action ? <a className="btn-primary" href={`#${action.target}`}>{action.label}</a>
       : <button className="btn-primary" type="button" onClick={onFundSettings}>{action.label}</button>)}
   </div>;

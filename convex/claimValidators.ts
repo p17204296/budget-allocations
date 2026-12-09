@@ -1,5 +1,5 @@
 import { v, type Infer } from "convex/values";
-import { payoutStatus } from "./fundDecisionValidators";
+import { payoutReviewMode, payoutStatus } from "./fundDecisionValidators";
 
 export const claimCategory = v.union(
   v.literal("repairs"), v.literal("medical"), v.literal("funeral"), v.literal("insurance"),
@@ -38,6 +38,7 @@ export const claimProgress = v.object({
   submittedAt: v.optional(v.number()), sharedAt: v.optional(v.number()), withdrawnAt: v.optional(v.number()),
   voteOnHold: v.boolean(), votePassed: v.boolean(),
   paymentState: v.optional(payoutStatus), paymentReservedAt: v.optional(v.number()), paidDay: v.optional(v.string()),
+  paymentReviewMode: v.optional(payoutReviewMode),
   nextStep: v.optional(claimNextStep),
 });
 export const claimEvidenceType = v.union(v.literal("application/pdf"), v.literal("image/jpeg"), v.literal("image/png"));

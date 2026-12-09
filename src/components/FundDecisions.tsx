@@ -49,8 +49,10 @@ export function FundDecision({ fundId, claimId, claim, sharedId }: FundRef & { c
   const id = claim?.id ?? vote?.claimId ?? sharedId;
   if (!id) return null;
   const canReview = Boolean(available && claim && !claim.owner);
+  const nextStep = claim?.progress.nextStep;
   return <>
-    {claim?.submittedAt && <PayoutView fundId={fundId} id={id} maxMb={claim.evidenceMaxMb} />}
+    {claim?.submittedAt && <PayoutView fundId={fundId} id={id} maxMb={claim.evidenceMaxMb}
+      canPrepare={nextStep?.kind === "preparePayment" && nextStep.canAct} />}
     {vote && <VotePanel fundId={fundId} vote={vote} manage={canReview} />}
     {canReview && claim && <ManageDecision fundId={fundId} id={id} claim={claim} vote={vote ?? null} />}
     {Boolean(vote || claim?.submittedAt || sharedId) && <VoteHistory fundId={fundId} id={id} currentVoteId={vote?.voteId} />}
@@ -250,13 +252,13 @@ export function ClaimAttachment({ fundId, id, file }: ClaimRef & { file: { id: I
   </>;
 }
 
-function PayoutView({ maxMb, ...args }: ClaimRef & { maxMb: number }) {
+function PayoutView({ maxMb, canPrepare, ...args }: ClaimRef & { maxMb: number; canPrepare: boolean }) {
   const payout = useQuery(api.fundPayouts.detail, args);
   if (!payout) return null;
-  return <PayoutActions key={`${payout.id}:${payout.transferAttempt}`} args={args} payout={payout} maxMb={maxMb} />;
+  return <PayoutActions key={`${payout.id}:${payout.transferAttempt}`} args={args} payout={payout} maxMb={maxMb} canPrepare={canPrepare} />;
 }
 
-function PayoutActions({ args, payout, maxMb }: { args: ClaimRef; payout: Payout; maxMb: number }) {
+function PayoutActions({ args, payout, maxMb, canPrepare }: { args: ClaimRef; payout: Payout; maxMb: number; canPrepare: boolean }) {
   const prepare = useMutation(api.fundPayouts.prepare);
   const reset = useMutation(api.fundPayouts.resetPreparation);
   const release = useMutation(api.fundPayouts.releaseForReview);
@@ -270,25 +272,28 @@ function PayoutActions({ args, payout, maxMb }: { args: ClaimRef; payout: Payout
   const [selectedProof, setProof] = useState<Id<"fundClaimEvidence">>();
   const ref = { fundId: args.fundId, payoutId: payout.id };
   const payoutPence = payout.actualPence ?? payout.amountPence;
+  const solo = payout.reviewMode === "oneTreasurer";
   const canRecordTransfer = ((payout.state === "authorised" || payout.state === "uncertain") && payout.isSender) || payout.canRecover;
-  const canConfirmTransfer = (payout.state === "sent" || (payout.state === "uncertain" && payout.proofId)) && !payout.isSender && !payout.isRecorder;
+  const canConfirmTransfer = (payout.state === "sent" || (payout.state === "uncertain" && payout.proofId)) && payout.canVerify;
   const pendingTransfer = payout.state !== "paid" && payout.state !== "released";
   return <SectionCard title="Payment to the recipient" bodyClassName="fund-card-body">
     <div className="fund-payout-heading"><strong>{payoutLabels[payout.state]}</strong><strong>{pounds(payoutPence)}</strong></div>
+    <p>{solo ? "One treasurer can prepare and confirm this payment." : "A second treasurer checks this payment."}</p>
     {pendingTransfer && <p>The fund is holding {pounds(payout.amountPence)} for this claim. That money is already promised and can’t be used for another claim.</p>}
     {payout.state === "paid" && <FundSupportBreakdown totalPence={payoutPence} loanPence={payout.loanPence} />}
     {payout.payee && <p>Name on the receiving bank account <strong>{payout.payee}</strong></p>}
     {payout.transferDay && <p>Transfer date {payout.transferDay}</p>}
     {payout.bankReference && <p>Bank reference {payout.bankReference}</p>}
     {payout.state === "authorised" && !payout.isSender && <p>The treasurer who prepared this payment can now send it from the bank.</p>}
-    {payout.state === "sent" && (!payout.canAct || !canConfirmTransfer) && <p>Another treasurer will check the screenshot against the bank before the claim shows as paid.</p>}
+    {payout.state === "sent" && !canConfirmTransfer && <p>{solo ? "A treasurer" : "A second treasurer"} will check the payment evidence against the bank before the claim shows as paid.</p>}
     {payout.canAct && <>
-      {(payout.state === "reserved" || (payout.state === "prepared" && payout.isSender)) && (
-        <FundForm id="claim-prepare-payment" label="Send for approval" submit={async (data) => {
-          await prepare({ ...ref, payee: field(data, "payee") });
+      {((payout.state === "reserved" && canPrepare) || (payout.state === "prepared" && payout.isSender)) && (
+        <FundForm id="claim-prepare-payment" label={solo ? "Prepare payment" : "Send for approval"} submit={async (data) => {
+          await prepare({ ...ref, payee: field(data, "payee"), expectedReviewMode: payout.reviewMode });
           focusClaimProgress();
         }}>
-          <p><strong>Prepare the payment.</strong> Another treasurer checks the details before you can send money from the bank.</p>
+          <p><strong>Prepare the payment.</strong> {solo ? "The app checks the approved amount and fund rules before you send the transfer."
+            : "A second treasurer checks the details before you can send money from the bank."}</p>
           <label>Name on the bank account receiving the money
             <input className="form-input" name="payee" maxLength={300} required defaultValue={payout.payee} aria-describedby="fund-payment-recipient-help" />
           </label>
@@ -358,7 +363,7 @@ function PayoutActions({ args, payout, maxMb }: { args: ClaimRef; payout: Payout
           <FundField name="reason" label="If the amount differs, explain what the bank shows" optional />
         </FundForm>
       </div>}
-      {payout.state === "uncertain" && !payout.isSender && !payout.isRecorder && <FundForm key={payout.transferRevision}
+      {payout.state === "uncertain" && payout.canVerify && <FundForm key={payout.transferRevision}
         label="Record that no transfer moved" submit={(data) => noTransfer({
           ...ref, reviewedAttempt: payout.transferAttempt, reviewedRevision: payout.transferRevision, reason: field(data, "reason"),
         })}>

@@ -428,6 +428,8 @@ describe("fund voting and payouts", () => {
     if (!payout) throw new Error("Expected a held reservation.");
     const ref = { fundId, payoutId: payout.id };
     await admin.mutation(api.fundPayouts.prepare, { ...ref, payee: "Synthetic payee" });
+    await admin.mutation(api.fundPayouts.setReviewMode, { fundId, mode: "oneTreasurer" });
+    expect(await admin.query(api.fundPayouts.detail, approved)).toMatchObject({ state: "prepared", reviewMode: "twoTreasurers" });
     await expect(admin.mutation(api.fundPayouts.authorise, { ...ref, reviewedRevision: 1 })).rejects.toThrow(/did not prepare/);
     await second.mutation(api.fundPayouts.authorise, { ...ref, reviewedRevision: 1 });
     await expect(owner.mutation(api.fundClaims.withdraw, approved)).rejects.toThrow(/resolve the transfer/);
@@ -439,6 +441,57 @@ describe("fund voting and payouts", () => {
     const firstConfirmation = await second.mutation(api.fundPayouts.confirm, { ...ref, reviewedRevision: 1 });
     expect(await second.mutation(api.fundPayouts.confirm, { ...ref, reviewedRevision: 1 })).toBe(firstConfirmation);
     expect(await owner.query(api.fundDashboard.home, { fundId })).toMatchObject({ cashPence: 52000, reservedPence: 0 });
+    expect((await admin.query(api.fundLedger.entries, { fundId, paginationOpts: page })).page.filter((item) => item.kind === "payout")).toHaveLength(1);
+  });
+
+  it("lets a single treasurer record and confirm a payout under the administrator’s selected payment checks", async () => {
+    const { t, admin, second, owner, outsider, fundId, members, check, newClaim, openVote } = await setup();
+    expect(await owner.query(api.fundPayouts.settings, { fundId })).toBe("twoTreasurers");
+    expect(await outsider.query(api.fundPayouts.settings, { fundId })).toBeNull();
+    for (const account of [second, owner, outsider]) {
+      await expect(account.mutation(api.fundPayouts.setReviewMode, { fundId, mode: "oneTreasurer" })).rejects.toThrow(/administrator/i);
+    }
+    await check();
+    const { ref: claim, evidence } = await newClaim();
+    const vote = await openVote(claim);
+    await admin.mutation(api.fundVotes.cast, { ...vote, yes: true });
+    await second.mutation(api.fundVotes.cast, { ...vote, yes: true });
+    const payout = await admin.query(api.fundPayouts.detail, claim);
+    if (!payout) throw new Error("Expected a payout reservation.");
+    await admin.mutation(api.fundMembership.change, { fundId, membershipId: members.second, reason: "Second treasurer unavailable", change: { kind: "suspend" } });
+    await t.run((ctx) => ctx.db.patch("fundMemberships", members.owner, { roles: ["treasurer"] }));
+    const ref = { fundId, payoutId: payout.id };
+    const prep = { ...ref, payee: "Synthetic payee" };
+    const soloPrep = { ...prep, expectedReviewMode: "oneTreasurer" as const };
+    expect((await admin.query(api.fundClaims.read, claim))?.progress.nextStep?.kind).toBe("assignTreasurer");
+    await expect(admin.mutation(api.fundPayouts.prepare, prep)).rejects.toThrow(/second independent treasurer/);
+
+    await admin.mutation(api.fundPayouts.setReviewMode, { fundId, mode: "oneTreasurer" });
+    expect((await admin.query(api.fundClaims.read, claim))?.progress).toMatchObject({ paymentReviewMode: "oneTreasurer",
+      nextStep: { kind: "preparePayment", canAct: true } });
+    await expect(admin.mutation(api.fundPayouts.prepare, prep)).rejects.toThrow(/payment checks changed/i);
+    await expect(owner.mutation(api.fundPayouts.prepare, soloPrep)).rejects.toThrow(/independent treasurer/);
+    await check(59000, "2027-04-10", "Synthetic unmatched bank balance");
+    await expect(admin.mutation(api.fundPayouts.prepare, soloPrep)).rejects.toThrow(/bank check/i);
+    await check(60000, "2027-04-10", "Synthetic matched bank balance");
+    await admin.mutation(api.fundPayouts.prepare, soloPrep);
+    await admin.mutation(api.fundPayouts.prepare, soloPrep);
+    expect(await admin.query(api.fundPayouts.detail, claim)).toMatchObject({ state: "authorised", reviewMode: "oneTreasurer", preparationRevision: 1 });
+    await expect(admin.mutation(api.fundPayouts.prepare, { ...soloPrep, payee: "Changed name" })).rejects.toThrow(/unavailable/);
+
+    await admin.mutation(api.fundPayouts.setReviewMode, { fundId, mode: "twoTreasurers" });
+    await admin.mutation(api.fundPayouts.uncertain, { ...ref, reason: "Check the simulated transfer" });
+    await admin.mutation(api.fundPayouts.resolveNoTransfer, { ...ref, reviewedAttempt: 0, reviewedRevision: 0, reason: "No debit on the bank statement" });
+    expect(await admin.query(api.fundPayouts.detail, claim)).toMatchObject({ state: "reserved", reviewMode: "oneTreasurer", transferAttempt: 1 });
+    await admin.mutation(api.fundPayouts.prepare, soloPrep);
+    const transfer = { ...ref, day: "2027-04-10", reference: "TEST-SOLO-PAYOUT", amountPence: 8000 };
+    await expect(admin.mutation(api.fundPayouts.recordTransfer, { ...transfer, proofId: evidence })).rejects.toThrow(/proof from this transfer/);
+    const proofId = await admin.action(api.fundClaimFiles.upload, { ...claim, filename: "transfer.pdf", bytes, purpose: "transfer" });
+    await admin.mutation(api.fundPayouts.recordTransfer, { ...transfer, proofId });
+    expect((await admin.query(api.fundClaims.read, claim))?.progress.nextStep).toMatchObject({ kind: "confirmPayment", canAct: true });
+    const entry = await admin.mutation(api.fundPayouts.confirm, { ...ref, reviewedRevision: 1 });
+    expect(await admin.mutation(api.fundPayouts.confirm, { ...ref, reviewedRevision: 1 })).toBe(entry);
+    expect(await owner.query(api.fundClaims.read, claim)).toMatchObject({ status: "paid" });
     expect((await admin.query(api.fundLedger.entries, { fundId, paginationOpts: page })).page.filter((item) => item.kind === "payout")).toHaveLength(1);
   });
 

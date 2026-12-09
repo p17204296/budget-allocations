@@ -13,7 +13,7 @@ import { ConfirmDialog, EmptyState, Icon, PageHeader } from "./components/ui";
 import { WorkspaceChooser, WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { FundInvitation, FundInvitationNotice } from "./components/FundInvitation";
 import { CreateFund } from "./components/CreateFund";
-import { FundAdministration, VotingPrivacy } from "./components/FundAdministration";
+import { FundAdministration, PaymentChecks, VotingPrivacy } from "./components/FundAdministration";
 import { ConstitutionNotice, MemberConstitution, MemberConstitutionReview, MemberReactivation } from "./components/FundConstitution";
 import { ConstitutionEditor } from "./components/ConstitutionEditor";
 import { FundDocuments } from "./components/FundDocuments";
@@ -396,7 +396,7 @@ function FundPage({ fund, account, page, resourceId, onHome, onOpenPage }: {
       </div>} />
       {canManage === undefined && <p role="status">Loading fund settings…</p>}
       {canManage && <FundAdministration fundId={fund.fundId} />}
-      {canManage === false && <VotingPrivacy fundId={fund.fundId} />}
+      {canManage === false && <><PaymentChecks fundId={fund.fundId} /><VotingPrivacy fundId={fund.fundId} /></>}
     </section>
   );
   if (!page) return <FundOverview fundId={fund.fundId} name={fund.name} account={account} onClaim={(id) => onOpenPage("claims", id)} onPage={onOpenPage} onRoles={() => onOpenPage("roles")}

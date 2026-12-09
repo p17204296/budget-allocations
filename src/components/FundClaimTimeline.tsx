@@ -73,7 +73,7 @@ function stepsFor(status: ClaimStatus, progress: ClaimProgress, owner: boolean, 
       note: status === "paymentHold" ? "The vote passed. The treasurers need to resolve the hold before sending money."
         : paymentState ? paymentSteps[paymentState] : "The treasurers are arranging and checking the bank payment.",
     },
-    paid: { stage: "paid", label: "Paid", date: paidDay ? Date.parse(`${paidDay}T12:00:00Z`) : undefined, dateLabel: "Sent", note: "The treasurers confirmed the bank payment." },
+    paid: { stage: "paid", label: "Paid", date: paidDay ? Date.parse(`${paidDay}T12:00:00Z`) : undefined, dateLabel: "Sent", note: "The bank payment has been confirmed." },
   };
   if (status === "declined") return [steps.draft, steps.review, steps.vote, {
     stage: "closed", label: "Declined", note: "The proposal closed without approval.",
@@ -113,7 +113,7 @@ export function FundClaimTimeline({ status, progress, owner, helpRequested = fal
               {state !== "current" && <span className="sr-only">{state === "complete" ? "Completed" : state === "stopped" ? "Reached before withdrawal" : "Upcoming"}</span>}
             </div>
             {state === "current" && (progress.nextStep
-              ? <FundClaimNextStep step={progress.nextStep} onReviewRules={onReviewRules} onFundSettings={onFundSettings} /> : <p>{note}</p>)}
+              ? <FundClaimNextStep step={progress.nextStep} paymentReviewMode={progress.paymentReviewMode} onReviewRules={onReviewRules} onFundSettings={onFundSettings} /> : <p>{note}</p>)}
           </div>
         </li>;
       })}

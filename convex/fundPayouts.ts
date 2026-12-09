@@ -1,15 +1,16 @@
-import { ConvexError, v, type Infer } from "convex/values";
-import type { Id } from "./_generated/dataModel";
+import { ConvexError, v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { claimEvidenceLimit, claimEvidenceType, claimRef } from "./claimValidators";
-import { payoutStatus } from "./fundDecisionValidators";
-import { getActiveFundMembership, getCurrentFundMember, requireFundTreasurer } from "./lib/fundAccess";
+import { payoutReviewMode, payoutStatus } from "./fundDecisionValidators";
+import { activeFundMembersWithRole, getActiveFundMembership, getCurrentFundMember, requireFundAdministrator, requireFundTreasurer } from "./lib/fundAccess";
 import { evaluateClaim } from "./lib/fundEligibility";
 import { audit, bankDay, bankReferenceAvailable, changeReserved, label, pence, post, requireAccount, requiredBankCheckDay } from "./lib/fundLedger";
 import { londonDay } from "./lib/londonCalendar";
-import type { fundRole } from "./fundValidators";
+import { canVerifyPayout, defaultPayoutReviewMode, readPayoutReviewMode } from "./lib/payoutReview";
 
-const payoutRef = { fundId: v.id("funds"), payoutId: v.id("fundPayouts") };
+const fundRef = { fundId: v.id("funds") };
+const payoutRef = { ...fundRef, payoutId: v.id("fundPayouts") };
 
 async function context(ctx: MutationCtx, fundId: Id<"funds">, payoutId: Id<"fundPayouts">) {
   const [actor, payout] = await Promise.all([requireFundTreasurer(ctx, fundId), ctx.db.get("fundPayouts", payoutId)]);
@@ -19,10 +20,49 @@ async function context(ctx: MutationCtx, fundId: Id<"funds">, payoutId: Id<"fund
   return { actor, payout, claim };
 }
 
+async function requireSendable(ctx: MutationCtx, claim: Doc<"fundClaims">, payout: Doc<"fundPayouts">, senderId: Id<"users">) {
+  const now = Date.now();
+  const [sender, claimant, vote, review] = await Promise.all([
+    getActiveFundMembership(ctx, senderId, payout.fundId),
+    getActiveFundMembership(ctx, payout.claimantId, payout.fundId),
+    ctx.db.get("fundVotes", payout.voteId),
+    evaluateClaim(ctx, claim, now, payout._id),
+  ]);
+  if (!sender?.roles.includes("treasurer") || !claimant || vote?.status !== "passed") throw new ConvexError("Payment on hold. Review current fund access and the approved vote.");
+  if (!review || review.limits.maximum < payout.amountPence ||
+      (review.limits.exception && !vote.limits.exception) || (vote.loanPence && (!review.rules.allowLoans ||
+        (vote.loanPlan && vote.loanPlan.firstDueDay <= londonDay(now))))) {
+    throw new ConvexError(review?.limits.reasons[0] ?? "Payment on hold. The proposal no longer fits the current rules.");
+  }
+}
+
+export const settings = query({
+  args: fundRef, returns: v.union(payoutReviewMode, v.null()),
+  handler: async (ctx, { fundId }) => {
+    if (!await getCurrentFundMember(ctx, fundId)) return null;
+    return (await ctx.db.get("funds", fundId))?.payoutReviewMode ?? defaultPayoutReviewMode;
+  },
+});
+
+export const setReviewMode = mutation({
+  args: { ...fundRef, mode: payoutReviewMode }, returns: v.null(),
+  handler: async (ctx, { fundId, mode }) => {
+    const admin = await requireFundAdministrator(ctx, fundId);
+    const fund = await ctx.db.get("funds", fundId);
+    if (!fund) throw new ConvexError("Fund unavailable.");
+    if ((fund.payoutReviewMode ?? defaultPayoutReviewMode) === mode) return null;
+    await ctx.db.patch("funds", fundId, { payoutReviewMode: mode });
+    await audit(ctx, fundId, admin.userId, "payoutReviewModeChanged", fundId,
+      mode === "oneTreasurer" ? "One treasurer can prepare and confirm payments" : "Two different treasurers must check each payment");
+    return null;
+  },
+});
+
 export const detail = query({
   args: claimRef,
   returns: v.union(v.null(), v.object({
     id: v.id("fundPayouts"), state: payoutStatus, amountPence: v.number(), actualPence: v.optional(v.number()),
+    reviewMode: payoutReviewMode, canVerify: v.boolean(),
     loanPence: v.optional(v.number()),
     transferDay: v.optional(v.string()), payee: v.optional(v.string()), bankReference: v.optional(v.string()),
     proofId: v.optional(v.id("fundClaimEvidence")), isSender: v.boolean(), canAct: v.boolean(), canRecover: v.boolean(),
@@ -39,16 +79,18 @@ export const detail = query({
     if (!owner && !isTreasurer) return null;
     const payout = await ctx.db.get("fundPayouts", claim.payoutId);
     if (payout?.fundId !== fundId) return null;
-    const [sender, files, loan, proof] = await Promise.all([
+    const [sender, files, loan, proof, reviewMode] = await Promise.all([
       payout.senderId && getActiveFundMembership(ctx, payout.senderId, fundId),
       isTreasurer && !owner && (payout.state === "authorised" || payout.state === "uncertain")
         ? ctx.db.query("fundClaimEvidence").withIndex("by_payout_and_attempt", (q) =>
           q.eq("payoutId", payout._id).eq("transferAttempt", payout.transferAttempt ?? 0)).take(claimEvidenceLimit) : [],
       payout.state === "paid" ? ctx.db.query("fundLoans").withIndex("by_payout", (q) => q.eq("payoutId", payout._id)).unique() : null,
       payout.proofId ? ctx.db.get("fundClaimEvidence", payout.proofId) : null,
+      readPayoutReviewMode(ctx, payout),
     ]);
     return {
       id: payout._id, state: payout.state, amountPence: payout.amountPence, actualPence: payout.actualPence,
+      reviewMode, canVerify: !owner && isTreasurer && canVerifyPayout(reviewMode, payout, actor.userId),
       loanPence: loan?.fundId === fundId ? loan.principalPence : undefined,
       transferDay: payout.transferDay, payee: isTreasurer ? payout.payee : undefined,
       bankReference: isTreasurer ? payout.bankReference : undefined, proofId: payout.proofId,
@@ -67,7 +109,7 @@ export const resetPreparation = mutation({
   handler: async (ctx, { fundId, payoutId, reason }) => {
     const { actor, payout } = await context(ctx, fundId, payoutId);
     if (payout.state !== "prepared") throw new ConvexError("Only a payout awaiting authorisation can be reset.");
-    await ctx.db.patch("fundPayouts", payoutId, { state: "reserved", senderId: undefined, payee: undefined });
+    await ctx.db.patch("fundPayouts", payoutId, { state: "reserved", senderId: undefined, payee: undefined, reviewMode: await readPayoutReviewMode(ctx, payout) });
     await audit(ctx, fundId, actor.userId, "payoutPreparationReset", payoutId, label(reason));
     return null;
   },
@@ -88,19 +130,29 @@ export const releaseForReview = mutation({
 });
 
 export const prepare = mutation({
-  args: { ...payoutRef, payee: v.string() }, returns: v.null(),
-  handler: async (ctx, { fundId, payoutId, payee }) => {
-    const { actor, payout } = await context(ctx, fundId, payoutId);
-    if (payout.state !== "reserved" && !(payout.state === "prepared" && payout.senderId === actor.userId)) throw new ConvexError("Payout unavailable for preparation.");
-    const roleSets: Infer<typeof fundRole>[][] = [["treasurer"], ["administrator", "treasurer"], ["treasurer", "administrator"]];
-    const members = await Promise.all(roleSets.map((roles) => ctx.db.query("fundMemberships").withIndex("by_fund_status_roles", (q) =>
-      q.eq("fundId", fundId).eq("status", "active").eq("roles", roles)).take(3)));
-    if (!members.flat().some((member) => member.userId !== payout.claimantId && member.userId !== actor.userId)) {
-      throw new ConvexError("Payment on hold until a second independent treasurer is available.");
+  args: { ...payoutRef, payee: v.string(), expectedReviewMode: v.optional(payoutReviewMode) }, returns: v.null(),
+  handler: async (ctx, { fundId, payoutId, payee, expectedReviewMode }) => {
+    const { actor, payout, claim } = await context(ctx, fundId, payoutId);
+    const reviewMode = await readPayoutReviewMode(ctx, payout);
+    if ((expectedReviewMode ?? defaultPayoutReviewMode) !== reviewMode) {
+      throw new ConvexError("Payment checks changed. Review the current setting before preparing this payment.");
     }
-    await ctx.db.patch("fundPayouts", payoutId, { state: "prepared", senderId: actor.userId, payee: label(payee, 1),
-      preparationRevision: (payout.preparationRevision ?? 0) + 1 });
+    const recipient = label(payee, 1);
+    const solo = reviewMode === "oneTreasurer";
+    if (solo && payout.state === "authorised" && payout.senderId === actor.userId && payout.payee === recipient) return null;
+    if (payout.state !== "reserved" && !(payout.state === "prepared" && payout.senderId === actor.userId)) throw new ConvexError("Payout unavailable for preparation.");
+    if (solo) {
+      await requireSendable(ctx, claim, payout, actor.userId);
+    } else {
+      const members = await activeFundMembersWithRole(ctx, fundId, "treasurer", 3);
+      if (!members.some((member) => member.userId !== payout.claimantId && member.userId !== actor.userId)) {
+        throw new ConvexError("Payment on hold until a second independent treasurer is available.");
+      }
+    }
+    await ctx.db.patch("fundPayouts", payoutId, { state: solo ? "authorised" : "prepared", senderId: actor.userId, payee: recipient,
+      authorisedBy: solo ? actor.userId : undefined, reviewMode, preparationRevision: (payout.preparationRevision ?? 0) + 1 });
     await audit(ctx, fundId, actor.userId, "payoutPrepared", payoutId);
+    if (solo) await audit(ctx, fundId, actor.userId, "transferAuthorised", payoutId, "One-treasurer payment check");
     return null;
   },
 });
@@ -112,16 +164,7 @@ export const authorise = mutation({
     if ((payout.preparationRevision ?? 0) !== reviewedRevision) throw new ConvexError("The preparation changed. Review the current payee before authorising.");
     if (payout.state === "authorised" && payout.authorisedBy === actor.userId) return null;
     if (payout.state !== "prepared" || !payout.senderId || payout.senderId === actor.userId) throw new ConvexError("A treasurer who did not prepare the payment must authorise it.");
-    const sender = await getActiveFundMembership(ctx, payout.senderId, fundId);
-    const claimant = await getActiveFundMembership(ctx, payout.claimantId, fundId);
-    const vote = await ctx.db.get("fundVotes", payout.voteId);
-    const review = await evaluateClaim(ctx, claim, Date.now(), payoutId);
-    if (!sender?.roles.includes("treasurer") || !claimant || vote?.status !== "passed") throw new ConvexError("Payment on hold. Review current fund access and the approved vote.");
-    if (!review || review.limits.maximum < payout.amountPence ||
-        (review.limits.exception && !vote.limits.exception) || (vote.loanPence && (!review.rules.allowLoans ||
-          (vote.loanPlan && vote.loanPlan.firstDueDay <= londonDay(Date.now()))))) {
-      throw new ConvexError(review?.limits.reasons[0] ?? "Payment on hold. The proposal no longer fits the current rules.");
-    }
+    await requireSendable(ctx, claim, payout, payout.senderId);
     await ctx.db.patch("fundPayouts", payoutId, { state: "authorised", authorisedBy: actor.userId });
     await audit(ctx, fundId, actor.userId, "transferAuthorised", payoutId);
     return null;
@@ -145,7 +188,9 @@ export const resolveNoTransfer = mutation({
   args: { ...payoutRef, reviewedAttempt: v.number(), reviewedRevision: v.number(), reason: v.string() }, returns: v.null(),
   handler: async (ctx, { fundId, payoutId, reviewedAttempt, reviewedRevision, reason }) => {
     const { actor, payout } = await context(ctx, fundId, payoutId);
-    if (payout.state !== "uncertain" || payout.senderId === actor.userId || payout.recordedBy === actor.userId) {
+    if (payout.state !== "uncertain") throw new ConvexError("This transfer is not awaiting a bank check.");
+    const reviewMode = await readPayoutReviewMode(ctx, payout);
+    if (!canVerifyPayout(reviewMode, payout, actor.userId)) {
       throw new ConvexError("A treasurer who did not send or record the transfer must verify the bank before reopening it.");
     }
     const attempt = payout.transferAttempt ?? 0;
@@ -154,7 +199,7 @@ export const resolveNoTransfer = mutation({
     }
     await ctx.db.patch("fundPayouts", payoutId, { state: "reserved", senderId: undefined, authorisedBy: undefined,
       payee: undefined, transferDay: undefined, bankReference: undefined, bankReferenceKey: undefined,
-      actualPence: undefined, proofId: undefined, recordedBy: undefined, transferAttempt: attempt + 1 });
+      actualPence: undefined, proofId: undefined, recordedBy: undefined, transferAttempt: attempt + 1, reviewMode });
     await audit(ctx, fundId, actor.userId, "bankVerifiedNoTransfer", payoutId, label(reason));
     return null;
   },
@@ -192,7 +237,9 @@ export const confirm = mutation({
   args: { ...payoutRef, reviewedRevision: v.number(), discrepancyReason: v.optional(v.string()) }, returns: v.id("fundLedgerEntries"),
   handler: async (ctx, { fundId, payoutId, reviewedRevision, discrepancyReason }) => {
     const { actor, payout, claim } = await context(ctx, fundId, payoutId);
-    if (payout.senderId === actor.userId || payout.recordedBy === actor.userId) throw new ConvexError("A treasurer who did not send or record the transfer must confirm it.");
+    if (!canVerifyPayout(await readPayoutReviewMode(ctx, payout), payout, actor.userId)) {
+      throw new ConvexError("A treasurer who did not send or record the transfer must confirm it.");
+    }
     if ((payout.transferRevision ?? 0) !== reviewedRevision) throw new ConvexError("The recorded transfer changed. Review the current transfer before confirming.");
     if (payout.state === "paid" && payout.entryId) return payout.entryId;
     const { transferDay, bankReference, bankReferenceKey, actualPence, proofId } = payout;

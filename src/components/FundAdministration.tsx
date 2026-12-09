@@ -45,6 +45,7 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
 
   return (
     <div className="fund-administration">
+      <PaymentChecks fundId={fundId} canEdit />
       <VotingPrivacy fundId={fundId} canEdit />
       <PaymentVisibility fundId={fundId} />
       <SectionCard title="Invitations" id="fund-invitations-heading" bodyClassName="fund-card-body">
@@ -131,6 +132,32 @@ function PaymentVisibility({ fundId }: { fundId: Id<"funds"> }) {
       </select></label>
       <p>Treasurers still record payments and check them against the bank statement.</p>
     </FundForm>}
+  </SectionCard>;
+}
+
+export function PaymentChecks({ fundId, canEdit = false }: { fundId: Id<"funds">; canEdit?: boolean }) {
+  const mode = useQuery(api.fundPayouts.settings, { fundId });
+  const save = useMutation(api.fundPayouts.setReviewMode);
+  return <SectionCard title="Payment checks" id="fund-payment-checks" bodyClassName="fund-card-body">
+    {mode && <p>{mode === "oneTreasurer"
+      ? "One treasurer can prepare the payment, send it from the bank, and confirm it with proof."
+      : "A second treasurer must approve the transfer and check the bank evidence before the claim is marked paid."}</p>}
+    {mode && canEdit && <FundForm key={mode} label="Save payment checks" submit={async (data) => {
+      const selected = field(data, "paymentChecks");
+      if (selected === "oneTreasurer" || selected === "twoTreasurers") {
+        await save({ fundId, mode: selected });
+        toast.success("Payment checks saved.");
+      }
+    }}>
+      <label>How many treasurers check each payment?
+        <select className="form-input" name="paymentChecks" defaultValue={mode}>
+          <option value="twoTreasurers">Two treasurers</option>
+          <option value="oneTreasurer">One treasurer</option>
+        </select>
+      </label>
+      <p>Payments keep the setting in place when a treasurer first prepares them. A treasurer’s own claim always needs someone else to handle the payment.</p>
+    </FundForm>}
+    {mode === undefined && <p role="status">Loading payment checks…</p>}
   </SectionCard>;
 }
 

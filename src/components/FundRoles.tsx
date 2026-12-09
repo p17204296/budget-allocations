@@ -20,8 +20,8 @@ export function FundRoles({ fundId, onHome }: { fundId: Id<"funds">; onHome: () 
     <SectionCard title="What each role can do" bodyClassName="fund-card-body">
       <dl className="fund-role-definitions">
         <div><dt>Fund member</dt><dd>View fund activity, contribute, request support and vote on proposals when eligible.</dd></div>
-        <div><dt>Fund administrator</dt><dd>Invite members, manage roles, publish the fund rules and decide who can see votes and monthly payments.</dd></div>
-        <div><dt>Treasurer</dt><dd>Review claims, open votes, check the fund’s records against the bank and verify payments with another treasurer.</dd></div>
+        <div><dt>Fund administrator</dt><dd>Invite members, manage roles, publish the fund rules and choose how payments and voting are checked and shared.</dd></div>
+        <div><dt>Treasurer</dt><dd>Review claims, open votes, check the fund’s records against the bank and verify payments using the fund’s settings.</dd></div>
       </dl>
       <p>A member can hold both roles. Eligible voters are set when a proposal opens, and the claimant sits that vote out.</p>
     </SectionCard>

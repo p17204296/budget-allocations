@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { ConvexError } from "convex/values";
 
@@ -27,6 +27,13 @@ export function getFundMembership(
 export async function getActiveFundMembership(ctx: QueryCtx, userId: Id<"users">, fundId: Id<"funds">) {
   const membership = await getFundMembership(ctx, userId, fundId);
   return membership?.status === "active" ? membership : null;
+}
+
+export async function activeFundMembersWithRole(ctx: QueryCtx, fundId: Id<"funds">, role: Doc<"fundMemberships">["roles"][number], limitPerRoleSet: number) {
+  const roleSets: Doc<"fundMemberships">["roles"][] = [[role], ["administrator", "treasurer"], ["treasurer", "administrator"]];
+  const groups = await Promise.all(roleSets.map((roles) => ctx.db.query("fundMemberships").withIndex("by_fund_status_roles", (q) =>
+    q.eq("fundId", fundId).eq("status", "active").eq("roles", roles)).take(limitPerRoleSet)));
+  return groups.flat();
 }
 
 export async function getCurrentFundMember(ctx: QueryCtx, fundId: Id<"funds">) {

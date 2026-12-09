@@ -10,7 +10,7 @@ import { agreementDeliveryStatus } from "./agreementValidators";
 import { constitutionDraftFields } from "./constitutionValidators";
 import { constitutionRules } from "./constitutionRules";
 import { claimDetails, claimEvidenceType, claimMessageKind, claimStatus } from "./claimValidators";
-import { ballotVisibility, decisionLimits, loanPlan, payoutStatus, voteStatus } from "./fundDecisionValidators";
+import { ballotVisibility, decisionLimits, loanPlan, payoutReviewMode, payoutStatus, voteStatus } from "./fundDecisionValidators";
 
 const applicationTables = {
   funds: defineTable({
@@ -20,6 +20,7 @@ const applicationTables = {
     createdBy: v.optional(v.id("users")),
     ballotVisibility: v.optional(ballotVisibility),
     paymentVisibility: v.optional(paymentVisibility),
+    payoutReviewMode: v.optional(payoutReviewMode),
   }).index("by_key", ["key"]).index("by_creator", ["createdBy"]),
   fundMemberships: defineTable({
     fundId: v.id("funds"),
@@ -221,6 +222,7 @@ const applicationTables = {
   fundPayouts: defineTable({
     fundId: v.id("funds"), claimId: v.id("fundClaims"), eventId: v.id("fundClaims"), claimantId: v.id("users"), voteId: v.id("fundVotes"),
     amountPence: v.number(), state: payoutStatus, active: v.boolean(), settledDay: v.optional(v.string()),
+    reviewMode: v.optional(payoutReviewMode),
     senderId: v.optional(v.id("users")), authorisedBy: v.optional(v.id("users")), confirmedBy: v.optional(v.id("users")), recordedBy: v.optional(v.id("users")),
     payee: v.optional(v.string()), transferDay: v.optional(v.string()), bankReference: v.optional(v.string()),
     bankReferenceKey: v.optional(v.string()), actualPence: v.optional(v.number()),
