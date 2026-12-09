@@ -106,7 +106,7 @@ function SharedFundDocuments({ fundId }: { fundId: Id<"funds"> }) {
           <label>PDF file
             <input type="file" name="pdf" accept="application/pdf,.pdf" aria-describedby="fund-document-limit" required />
           </label>
-          <p id="fund-document-limit">Up to 5 MB. Active fund members can open shared documents.</p>
+          <p id="fund-document-limit">Up to {fundDocumentMaxMb} MB. Active fund members can open shared documents.</p>
           <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Uploading…" : "Add shared document"}</button>
         </form>
       )}

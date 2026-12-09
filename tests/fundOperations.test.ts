@@ -229,13 +229,17 @@ describe("fund voting and payouts", () => {
       if (index < 8) await admin.mutation(api.fundVotes.cast, { ...vote, yes: true });
       else nextClaim = ref.id;
     }
-    const args = { fundId, refreshKey: Math.floor(Date.now() / 60_000), paginationOpts: { cursor: null, numItems: 8 } };
+    const fastBrowserClock = Math.floor(Date.UTC(2028, 0, 1) / 60_000);
+    const args = { fundId, refreshKey: fastBrowserClock, paginationOpts: { cursor: null, numItems: 8 } };
     const first = await admin.query(api.fundDashboard.pendingVotes, args);
     expect(first.page).toEqual([]);
     expect(first.isDone).toBe(false);
-    expect((await admin.query(api.fundDashboard.pendingVotes, {
+    const nextPage = {
       ...args, paginationOpts: { ...args.paginationOpts, cursor: first.continueCursor },
-    })).page).toEqual([nextClaim]);
+    };
+    expect((await admin.query(api.fundDashboard.pendingVotes, nextPage)).page).toEqual([nextClaim]);
+    vi.setSystemTime(Date.UTC(2027, 3, 18));
+    expect((await admin.query(api.fundDashboard.pendingVotes, nextPage)).page).toEqual([]);
     await t.run(async (ctx) => {
       const obligations = await ctx.db.query("fundContributionObligations").withIndex("by_membership_and_month", (q) =>
         q.eq("membershipId", members.owner)).take(5);
@@ -367,9 +371,12 @@ describe("fund voting and payouts", () => {
     const transfer = { ...ref, day: "2027-04-10", reference: "Synthetic bank reference", amountPence: 8000 };
     await admin.mutation(api.fundPayouts.recordTransfer, { ...transfer, proofId: oldProof });
     await admin.mutation(api.fundPayouts.uncertain, { ...ref, reason: "Bank found no cleared transfer" });
-    await second.mutation(api.fundPayouts.resolveNoTransfer, { ...ref, reason: "Bank confirmed no debit" });
+    const firstReview = { ...ref, reviewedAttempt: 0, reviewedRevision: 1, reason: "Bank confirmed no debit" };
+    await second.mutation(api.fundPayouts.resolveNoTransfer, firstReview);
     await admin.mutation(api.fundPayouts.prepare, { ...ref, payee: "Updated synthetic payee" });
     await second.mutation(api.fundPayouts.authorise, { ...ref, reviewedRevision: 3 });
+    await admin.mutation(api.fundPayouts.uncertain, { ...ref, reason: "Awaiting renewed bank check" });
+    await expect(second.mutation(api.fundPayouts.resolveNoTransfer, firstReview)).rejects.toThrow(/transfer changed/);
     await expect(admin.mutation(api.fundPayouts.recordTransfer, { ...transfer, proofId: oldProof })).rejects.toThrow(/this transfer attempt/);
     const proofId = await upload(1);
     expect(proofId).not.toBe(oldProof);
@@ -378,12 +385,14 @@ describe("fund voting and payouts", () => {
       await ctx.db.patch("fundMemberships", members.admin, { roles: ["administrator"] });
       await ctx.db.patch("fundMemberships", members.voter, { roles: ["treasurer"] });
     });
-    await second.mutation(api.fundPayouts.uncertain, { ...ref, reason: "Sender role has changed" });
     const recovered = { ...transfer, amountPence: 8100, proofId };
     await second.mutation(api.fundPayouts.recordTransfer, recovered);
     await expect(second.mutation(api.fundPayouts.recordTransfer, recovered)).resolves.toBeNull();
     await second.mutation(api.fundPayouts.uncertain, { ...ref, reason: "Awaiting a second bank review" });
-    await expect(second.mutation(api.fundPayouts.resolveNoTransfer, { ...ref, reason: "I recorded the proof" })).rejects.toThrow(/send or record/);
+    const secondReview = { ...ref, reviewedAttempt: 1, reviewedRevision: 2, reason: "I checked the bank" };
+    await expect(second.mutation(api.fundPayouts.resolveNoTransfer, secondReview)).rejects.toThrow(/send or record/);
+    await expect(voter.mutation(api.fundPayouts.resolveNoTransfer, { ...secondReview, reviewedRevision: 1 })).rejects.toThrow(/transfer changed/);
+    expect(await voter.query(api.fundPayouts.detail, claim)).toMatchObject({ state: "uncertain", proofId, actualPence: 8100 });
     await expect(voter.mutation(api.fundPayouts.confirm, { ...ref, reviewedRevision: 1 })).rejects.toThrow(/recorded transfer changed/);
     await voter.mutation(api.fundPayouts.confirm, { ...ref, reviewedRevision: 2, discrepancyReason: "Actual bank debit exceeded the authorised amount" });
     await second.mutation(api.fundLedger.checkBank, { fundId, day: "2027-04-09", bankPence: 60000, reason: "Earlier matching statement" });

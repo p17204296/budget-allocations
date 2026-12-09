@@ -22,7 +22,7 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
   name: string; onClaim: (id: Id<"fundClaims">) => void;
   onPage: (page: "review" | "contributions" | "reports" | "ledger" | "audit" | "loans") => void;
 }) {
-  const [refreshKey, setRefreshKey] = useState(() => Math.floor(Date.now() / 60_000));
+  const [refreshKey, setRefreshKey] = useState(0);
   const home = useQuery(api.fundDashboard.home, { fundId, refreshKey });
   const arrears = usePaginatedQuery(api.fundDashboard.outstanding, { fundId }, { initialNumItems: 24 });
   const pendingVotes = usePaginatedQuery(api.fundDashboard.pendingVotes, { fundId, refreshKey }, { initialNumItems: 8 });
@@ -33,7 +33,7 @@ export function FundOverview({ fundId, name, account, onClaim, onPage, onRoles, 
   const loanRules = useQuery(api.fundConstitution.rulesForDecisions, { fundId });
   const ownedLoans = usePaginatedQuery(api.fundLoans.list, { fundId }, { initialNumItems: 1 });
   useEffect(() => {
-    const timer = window.setInterval(() => setRefreshKey(Math.floor(Date.now() / 60_000)), 60_000);
+    const timer = window.setInterval(() => setRefreshKey((key) => key + 1), 60_000);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {

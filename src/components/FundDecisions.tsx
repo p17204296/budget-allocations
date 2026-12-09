@@ -277,7 +277,10 @@ function PayoutActions({ args, payout }: { args: ClaimRef; payout: Payout }) {
           <FundField name="reason" label="If flagged, reason for recording the actual debit" optional />
         </FundForm>
       )}
-      {payout.state === "uncertain" && !payout.isSender && !payout.isRecorder && <FundForm label="Record that no transfer moved" submit={(data) => noTransfer({ ...ref, reason: field(data, "reason") })}>
+      {payout.state === "uncertain" && !payout.isSender && !payout.isRecorder && <FundForm key={payout.transferRevision}
+        label="Record that no transfer moved" submit={(data) => noTransfer({
+          ...ref, reviewedAttempt: payout.transferAttempt, reviewedRevision: payout.transferRevision, reason: field(data, "reason"),
+        })}>
         <ConfirmInput text="I checked the bank and verified that this transfer did not move." />
         <FundField name="reason" label="Bank check and resolution" />
       </FundForm>}

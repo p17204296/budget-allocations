@@ -77,14 +77,12 @@ export const outstanding = query({
 export const pendingVotes = query({
   args: { ...fund, refreshKey: v.number(), paginationOpts: paginationOptsValidator },
   returns: paginated(v.id("fundClaims")),
-  handler: async (ctx, { fundId, refreshKey, paginationOpts }) => {
+  handler: async (ctx, { fundId, paginationOpts }) => {
     const now = Date.now();
     const member = await getCurrentFundMember(ctx, fundId);
     if (!member || (await constitutionConsent(ctx, fundId, member.userId, now)).needsAgreement) return empty;
-    // Keep the paginated range consistent for the lifetime of this subscription.
-    const openedAt = refreshKey * 60_000;
     const votes = await ctx.db.query("fundVotes").withIndex("by_fund_status_and_close", (q) =>
-      q.eq("fundId", fundId).eq("status", "open").gt("closesAt", openedAt)).paginate({ ...paginationOpts, maximumRowsRead: 8 });
+      q.eq("fundId", fundId).eq("status", "open")).paginate({ ...paginationOpts, maximumRowsRead: 8 });
     for (const vote of votes.page) {
       if (vote.closesAt <= now || !vote.voters.includes(member._id)) continue;
       const [ballot, claim] = await Promise.all([

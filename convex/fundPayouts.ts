@@ -134,15 +134,19 @@ export const uncertain = mutation({
 });
 
 export const resolveNoTransfer = mutation({
-  args: { ...payoutRef, reason: v.string() }, returns: v.null(),
-  handler: async (ctx, { fundId, payoutId, reason }) => {
+  args: { ...payoutRef, reviewedAttempt: v.number(), reviewedRevision: v.number(), reason: v.string() }, returns: v.null(),
+  handler: async (ctx, { fundId, payoutId, reviewedAttempt, reviewedRevision, reason }) => {
     const { actor, payout } = await context(ctx, fundId, payoutId);
     if (payout.state !== "uncertain" || payout.senderId === actor.userId || payout.recordedBy === actor.userId) {
       throw new ConvexError("A treasurer who did not send or record the transfer must verify the bank before reopening it.");
     }
+    const attempt = payout.transferAttempt ?? 0;
+    if (attempt !== reviewedAttempt || (payout.transferRevision ?? 0) !== reviewedRevision) {
+      throw new ConvexError("The transfer changed. Review the current attempt and check the bank again before reopening it.");
+    }
     await ctx.db.patch("fundPayouts", payoutId, { state: "reserved", senderId: undefined, authorisedBy: undefined,
       payee: undefined, transferDay: undefined, bankReference: undefined, bankReferenceKey: undefined,
-      actualPence: undefined, proofId: undefined, recordedBy: undefined, transferAttempt: (payout.transferAttempt ?? 0) + 1 });
+      actualPence: undefined, proofId: undefined, recordedBy: undefined, transferAttempt: attempt + 1 });
     await audit(ctx, fundId, actor.userId, "bankVerifiedNoTransfer", payoutId, label(reason));
     return null;
   },
