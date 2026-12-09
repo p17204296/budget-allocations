@@ -29,6 +29,15 @@ export async function getActiveFundMembership(ctx: QueryCtx, userId: Id<"users">
   return membership?.status === "active" ? membership : null;
 }
 
+export async function requireSelectedMember(ctx: QueryCtx, fundId: Id<"funds">, membershipId: Id<"fundMemberships">,
+  excludedUser: Id<"users">, role?: "treasurer") {
+  const member = await ctx.db.get("fundMemberships", membershipId);
+  if (member?.fundId !== fundId || member.status !== "active" || member.userId === excludedUser || (role && !member.roles.includes(role))) {
+    throw new ConvexError(role ? "Choose an active treasurer who is independent of the claim." : "Choose another active member of this fund.");
+  }
+  return member;
+}
+
 export async function activeFundMembersWithRole(ctx: QueryCtx, fundId: Id<"funds">, role: Doc<"fundMemberships">["roles"][number], limitPerRoleSet: number) {
   const roleSets: Doc<"fundMemberships">["roles"][] = [[role], ["administrator", "treasurer"], ["treasurer", "administrator"]];
   const groups = await Promise.all(roleSets.map((roles) => ctx.db.query("fundMemberships").withIndex("by_fund_status_roles", (q) =>

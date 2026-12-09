@@ -4,6 +4,10 @@ import { FundClaimNextStep } from "./FundClaimNextStep";
 import { Icon, SectionCard } from "./ui";
 
 const progressId = "claim-progress";
+const meetingActionLabels = {
+  opened: "opened the claim", submitted: "submitted the claim", decision: "recorded the family’s approval",
+  preparation: "prepared the payment", approval: "recorded the payment approval", transfer: "recorded the bank transfer", paid: "confirmed the payment",
+} satisfies Record<NonNullable<ClaimProgress["meetingActivity"]>[number]["action"], string>;
 
 export function focusClaimProgress() {
   const progress = document.getElementById(progressId);
@@ -87,8 +91,9 @@ function stepsFor(status: ClaimStatus, progress: ClaimProgress, owner: boolean, 
   return stages.map((stage) => steps[stage]);
 }
 
-export function FundClaimTimeline({ status, progress, owner, helpRequested = false, onReviewRules, onFundSettings }: {
+export function FundClaimTimeline({ status, progress, owner, helpRequested = false, meetingRecorder = false, onReviewRules, onFundSettings }: {
   status: ClaimStatus; progress: ClaimProgress; owner: boolean; helpRequested?: boolean;
+  meetingRecorder?: boolean;
   onReviewRules: () => void; onFundSettings: () => void;
 }) {
   const steps = stepsFor(status, progress, owner, helpRequested);
@@ -113,10 +118,19 @@ export function FundClaimTimeline({ status, progress, owner, helpRequested = fal
               {state !== "current" && <span className="sr-only">{state === "complete" ? "Completed" : state === "stopped" ? "Reached before withdrawal" : "Upcoming"}</span>}
             </div>
             {state === "current" && (progress.nextStep
-              ? <FundClaimNextStep step={progress.nextStep} paymentReviewMode={progress.paymentReviewMode} onReviewRules={onReviewRules} onFundSettings={onFundSettings} /> : <p>{note}</p>)}
+              ? <FundClaimNextStep step={progress.nextStep} paymentReviewMode={progress.paymentReviewMode} meetingRecorder={meetingRecorder}
+                onReviewRules={onReviewRules} onFundSettings={onFundSettings} /> : <p>{note}</p>)}
           </div>
         </li>;
       })}
     </ol>
+    {progress.meetingActivity?.length ? <details className="fund-document-disclosure" open={status === "paid" || progress.meetingActivity.length === 1 || undefined}>
+      <summary>Recorded on behalf of others</summary>
+      <ul className="fund-admin-list">
+        {progress.meetingActivity.map(({ action, recorder, subject }) => <li key={action}>
+          <p><strong>{recorder}</strong> {meetingActionLabels[action]} on behalf of <strong>{subject}</strong>.</p>
+        </li>)}
+      </ul>
+    </details> : null}
   </SectionCard>;
 }

@@ -24,7 +24,7 @@ export const claimDetails = v.object({
 export const claimStatus = v.union(v.literal("draft"), v.literal("submitted"), v.literal("needsInformation"), v.literal("withdrawn"),
   v.literal("voting"), v.literal("paymentHold"), v.literal("approved"), v.literal("paid"), v.literal("declined"));
 const claimNextAction = v.union(
-  v.literal("submit"), v.literal("reply"), v.literal("review"), v.literal("resolveVote"), v.literal("retryPayment"),
+  v.literal("submit"), v.literal("reply"), v.literal("review"), v.literal("recordMeetingApproval"), v.literal("resolveVote"), v.literal("retryPayment"),
   v.literal("preparePayment"), v.literal("approveTransfer"), v.literal("recordTransfer"), v.literal("recoverTransfer"), v.literal("checkBank"),
   v.literal("confirmPayment"), v.literal("confirmPaymentOnHold"), v.literal("resetPayment"), v.literal("assignTreasurer"),
 );
@@ -40,6 +40,10 @@ export const claimProgress = v.object({
   paymentState: v.optional(payoutStatus), paymentReservedAt: v.optional(v.number()), paidDay: v.optional(v.string()),
   paymentReviewMode: v.optional(payoutReviewMode),
   nextStep: v.optional(claimNextStep),
+  meetingActivity: v.optional(v.array(v.object({
+    action: v.union(v.literal("opened"), v.literal("submitted"), v.literal("decision"), v.literal("preparation"), v.literal("approval"), v.literal("transfer"), v.literal("paid")),
+    recorder: v.string(), subject: v.string(),
+  }))),
 });
 export const claimEvidenceType = v.union(v.literal("application/pdf"), v.literal("image/jpeg"), v.literal("image/png"));
 export const claimEvidencePurpose = v.optional(v.union(v.literal("voter"), v.literal("transfer")));

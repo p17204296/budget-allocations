@@ -7,8 +7,9 @@ export async function claimAccess(ctx: QueryCtx, { fundId, id }: { fundId: Id<"f
   const [membership, claim] = await Promise.all([getCurrentFundMember(ctx, fundId), ctx.db.get("fundClaims", id)]);
   if (!membership || claim?.fundId !== fundId) return null;
   const owner = claim.claimantId === membership.userId;
-  if (!owner && !(claim.sharedWithTreasurers && membership.roles.includes("treasurer"))) return null;
-  return { claim, owner, userId: membership.userId, membership };
+  const meetingAdmin = !owner && Boolean(claim.openedOnBehalfBy) && membership.roles.includes("administrator");
+  if (!owner && !meetingAdmin && !(claim.sharedWithTreasurers && membership.roles.includes("treasurer"))) return null;
+  return { claim, owner, meetingAdmin, userId: membership.userId, membership };
 }
 
 export async function requireClaimOwner(ctx: QueryCtx, args: { fundId: Id<"funds">; id: Id<"fundClaims"> }) {

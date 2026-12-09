@@ -12,5 +12,5 @@ export async function readPayoutReviewMode(ctx: QueryCtx, payout: Doc<"fundPayou
 }
 
 export function canVerifyPayout(mode: PayoutReviewMode, payout: Doc<"fundPayouts">, userId: Id<"users">) {
-  return mode === "oneTreasurer" || (payout.senderId !== userId && payout.recordedBy !== userId);
+  return mode === "oneTreasurer" || (payout.senderId !== userId && (payout.recordedOnBehalfOf ?? payout.recordedBy) !== userId);
 }

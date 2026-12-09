@@ -7,14 +7,15 @@ import { decisionLimits } from "./fundDecisionValidators";
 import { paginated } from "./fundValidators";
 import { claimAccess, requireClaimOwner } from "./lib/claimAccess";
 import { readClaimProgress } from "./lib/claimProgress";
-import { getActiveFundMembership, getCurrentFundMember } from "./lib/fundAccess";
+import { getActiveFundMembership, getCurrentFundMember, requireFundAdministrator, requireSelectedMember } from "./lib/fundAccess";
 import { claimEvidenceMaxMb } from "./lib/claimEvidenceLimit";
 import { fundMemberDisplayName, requireConstitutionConsent } from "./lib/constitutionConsent";
 import { audit, changeReserved, requireAccount } from "./lib/fundLedger";
 import { evaluateClaim } from "./lib/fundEligibility";
+import { auditOnBehalf } from "./lib/meetingAudit";
 
 export const list = query({
-  args: { fundId: v.id("funds"), view: v.union(v.literal("mine"), v.literal("review")), stage: v.optional(claimStage), paginationOpts: paginationOptsValidator },
+  args: { fundId: v.id("funds"), view: v.union(v.literal("mine"), v.literal("review"), v.literal("meeting")), stage: v.optional(claimStage), paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({
     id: v.id("fundClaims"), category: v.optional(claimCategory), status: claimStatus, preview: v.string(),
     requestedPence: v.optional(v.number()), sharedWithTreasurers: v.boolean(),
@@ -22,11 +23,12 @@ export const list = query({
   })),
   handler: async (ctx, { fundId, view, stage, paginationOpts }) => {
     const member = await getCurrentFundMember(ctx, fundId);
-    if (!member || (view === "review" && !member.roles.includes("treasurer"))) {
+    if (!member || (view === "review" && !member.roles.includes("treasurer")) || (view === "meeting" && !member.roles.includes("administrator"))) {
       return { page: [], isDone: true, continueCursor: "" };
     }
     const rows = view === "mine"
       ? ctx.db.query("fundClaims").withIndex("by_fund_and_claimant", (q) => q.eq("fundId", fundId).eq("claimantId", member.userId))
+      : view === "meeting" ? ctx.db.query("fundClaims").withIndex("by_fund_and_recorder", (q) => q.eq("fundId", fundId).gt("openedOnBehalfBy", undefined))
       : ctx.db.query("fundClaims").withIndex("by_fund_and_shared", (q) => q.eq("fundId", fundId).eq("sharedWithTreasurers", true));
     const page = await rows.order("desc").paginate({ ...paginationOpts, maximumRowsRead: 32 });
     return { ...page, page: await Promise.all(page.page.filter((claim) =>
@@ -45,7 +47,7 @@ export const preview = query({
   handler: async (ctx, { fundId, id, category, totalPence }) => {
     if (!Number.isSafeInteger(totalPence) || totalPence < 1) return null;
     const access = await claimAccess(ctx, { fundId, id });
-    if (!access?.owner || (access.claim.status !== "draft" && access.claim.status !== "needsInformation")) return null;
+    if (!access || (!access.owner && !access.meetingAdmin) || (access.claim.status !== "draft" && access.claim.status !== "needsInformation")) return null;
     const { claim } = access;
     const preview = await evaluateClaim(ctx, {
       ...claim, details: { ...claim.details, category, totalPence, requestedPence: totalPence },
@@ -65,6 +67,7 @@ export const read = query({
     id: v.id("fundClaims"), owner: v.boolean(), status: claimStatus, revision: v.number(), details: claimDetails,
     sharedWithTreasurers: v.boolean(), submittedAt: v.optional(v.number()), claimant: v.optional(v.string()), evidenceMaxMb: v.number(),
     shareRequesterName: v.optional(v.boolean()),
+    meetingAdmin: v.boolean(), meeting: v.boolean(),
     progress: claimProgress,
     evidence: v.array(v.object({ id: v.id("fundClaimEvidence"), filename: v.string(), mimeType: claimEvidenceType, purpose: claimEvidencePurpose })),
   })),
@@ -72,7 +75,7 @@ export const read = query({
     const normalId = ctx.db.normalizeId("fundClaims", id);
     const access = normalId && await claimAccess(ctx, { fundId, id: normalId });
     if (!access) return null;
-    const { claim, owner, membership } = access;
+    const { claim, owner, membership, meetingAdmin } = access;
     const [expenseFiles, voterFiles, claimant, { progress }] = await Promise.all([
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", undefined)).take(claimEvidenceLimit),
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", "voter")).take(claimEvidenceLimit),
@@ -83,6 +86,7 @@ export const read = query({
       id: claim._id, owner, status: claim.status, revision: claim.revision, details: claim.details,
       sharedWithTreasurers: claim.sharedWithTreasurers, submittedAt: claim.submittedAt, evidenceMaxMb: claimEvidenceMaxMb(),
       claimant: claimant ?? undefined, shareRequesterName: owner ? claim.shareRequesterName ?? false : undefined, progress,
+      meetingAdmin, meeting: Boolean(claim.openedOnBehalfBy),
       evidence: [...expenseFiles, ...voterFiles].map((file) => ({ id: file._id, filename: file.filename, mimeType: file.mimeType, purpose: file.purpose })),
     };
   },
@@ -115,13 +119,37 @@ export const openDraft = mutation({
   handler: async (ctx, { fundId }) => {
     const member = await getCurrentFundMember(ctx, fundId);
     if (!member) throw new ConvexError("Claim unavailable.");
-    const existing = await ctx.db.query("fundClaims").withIndex("by_fund_claimant_and_status", (q) =>
-      q.eq("fundId", fundId).eq("claimantId", member.userId).eq("status", "draft")).unique();
+    const existing = await ctx.db.query("fundClaims").withIndex("by_fund_claimant_status_and_recorder", (q) =>
+      q.eq("fundId", fundId).eq("claimantId", member.userId).eq("status", "draft").eq("openedOnBehalfBy", undefined)).unique();
     return existing?._id ?? await ctx.db.insert("fundClaims", {
       fundId, claimantId: member.userId, status: "draft", details: { description: "" }, sharedWithTreasurers: false, revision: 0,
     });
   },
 });
+
+export const openOnBehalf = mutation({
+  args: { fundId: v.id("funds"), membershipId: v.id("fundMemberships"), confirmedPermission: v.boolean() }, returns: v.id("fundClaims"),
+  handler: async (ctx, { fundId, membershipId, confirmedPermission }) => {
+    const admin = await requireFundAdministrator(ctx, fundId);
+    if (!confirmedPermission) throw new ConvexError("Confirm that the member asked you to record the claim.");
+    const member = await requireSelectedMember(ctx, fundId, membershipId, admin.userId);
+    const existing = await ctx.db.query("fundClaims").withIndex("by_fund_claimant_status_and_recorder", (q) =>
+      q.eq("fundId", fundId).eq("claimantId", member.userId).eq("status", "draft").eq("openedOnBehalfBy", admin.userId)).unique();
+    if (existing) return existing._id;
+    const id = await ctx.db.insert("fundClaims", { fundId, claimantId: member.userId, openedOnBehalfBy: admin.userId,
+      status: "draft", details: { description: "" }, sharedWithTreasurers: false, revision: 0 });
+    await auditOnBehalf(ctx, fundId, admin.userId, "claimOpenedOnBehalf", id, member.userId);
+    return id;
+  },
+});
+
+async function requireClaimEditor(ctx: QueryCtx, args: { fundId: Id<"funds">; id: Id<"fundClaims"> }) {
+  const access = await claimAccess(ctx, args);
+  if (!access || (!access.owner && (!access.meetingAdmin || !await getActiveFundMembership(ctx, access.claim.claimantId, args.fundId)))) {
+    throw new ConvexError("Claim unavailable.");
+  }
+  return access;
+}
 
 function normalizeDetails(details: ClaimDetails) {
   const { description, expenseDate, totalPence, requestedPence } = details;
@@ -141,7 +169,7 @@ function normalizeDetails(details: ClaimDetails) {
 export const saveDraft = mutation({
   args: { ...claimRef, revision: v.number(), details: claimDetails }, returns: v.null(),
   handler: async (ctx, { revision, details, ...args }) => {
-    const claim = await requireClaimOwner(ctx, args);
+    const { claim } = await requireClaimEditor(ctx, args);
     if ((claim.status !== "draft" && claim.status !== "needsInformation") || claim.revision !== revision) {
       throw new ConvexError("This claim changed. Reopen it before saving.");
     }
@@ -153,7 +181,7 @@ export const saveDraft = mutation({
 export const submit = mutation({
   args: { ...claimRef, revision: v.number(), confirmedSharing: v.boolean(), shareRequesterName: v.optional(v.boolean()) }, returns: v.null(),
   handler: async (ctx, { revision, confirmedSharing, shareRequesterName, ...args }) => {
-    const claim = await requireClaimOwner(ctx, args);
+    const { claim, owner, userId } = await requireClaimEditor(ctx, args);
     if (confirmedSharing && claim.status === "submitted" && claim.revision === revision + 1) return null;
     if (claim.status !== "draft" || claim.revision !== revision) throw new ConvexError("This draft changed. Reopen it before submitting.");
     const now = Date.now();
@@ -166,8 +194,10 @@ export const submit = mutation({
       q.eq("claimId", claim._id).eq("purpose", undefined)).first();
     if (!evidence) throw new ConvexError("Attach an estimate, invoice or receipt before submitting.");
     await ctx.db.patch("fundClaims", claim._id, {
-      status: "submitted", sharedWithTreasurers: true, submittedAt: now, versionId: version._id, revision: revision + 1, shareRequesterName,
+      status: "submitted", sharedWithTreasurers: true, submittedAt: now, versionId: version._id, revision: revision + 1,
+      shareRequesterName: owner ? shareRequesterName : undefined, submittedOnBehalfBy: owner ? undefined : userId,
     });
+    if (!owner) await auditOnBehalf(ctx, args.fundId, userId, "claimSubmittedOnBehalf", claim._id, claim.claimantId);
     return null;
   },
 });
@@ -209,19 +239,21 @@ export const sendMessage = mutation({
   handler: async (ctx, { kind, text, ...args }) => {
     const access = await claimAccess(ctx, args);
     if (!access) throw new ConvexError("Claim unavailable.");
-    const { claim, owner, userId } = access;
+    const { claim, owner, userId, meetingAdmin } = access;
     text = text.trim();
     if (!text || text.length > 1500) throw new ConvexError("Enter a message of up to 1,500 characters.");
     if (kind === "help" && owner && claim.status === "draft" && !claim.sharedWithTreasurers) {
       await ctx.db.patch("fundClaims", claim._id, { sharedWithTreasurers: true });
     } else if (kind === "request" && !owner && claim.status === "submitted") {
       await ctx.db.patch("fundClaims", claim._id, { status: "needsInformation" });
-    } else if (kind === "reply" && owner && claim.status === "needsInformation") {
+    } else if (kind === "reply" && (owner || meetingAdmin) && claim.status === "needsInformation") {
+      if (!owner) await requireClaimEditor(ctx, args);
       const { category, expenseDate, description, requestedPence, totalPence } = claim.details;
       if (!category || !expenseDate || !description || !requestedPence || !totalPence || requestedPence > totalPence) {
         throw new ConvexError("Complete the claim details before sending it back for review.");
       }
       await ctx.db.patch("fundClaims", claim._id, { status: "submitted" });
+      if (!owner) await auditOnBehalf(ctx, args.fundId, userId, "claimReplyRecordedOnBehalf", claim._id, claim.claimantId);
     } else if (!(kind === "reply" && claim.status === "draft" && claim.sharedWithTreasurers)) {
       throw new ConvexError("This claim is no longer ready for that message.");
     }
@@ -236,13 +268,15 @@ async function attachmentScope(ctx: QueryCtx, args: { fundId: Id<"funds">; id: I
   Promise<Infer<typeof uploadScope> | null> {
   const access = await claimAccess(ctx, args);
   if (!access) return null;
-  const { claim, owner, userId } = access;
-  if (!args.purpose) return owner && (claim.status === "draft" || claim.status === "needsInformation") ? {} : null;
+  const { claim, owner, userId, meetingAdmin } = access;
+  if (!args.purpose) return (owner || (meetingAdmin && await getActiveFundMembership(ctx, claim.claimantId, args.fundId))) &&
+    (claim.status === "draft" || claim.status === "needsInformation") ? {} : null;
   if (owner) return null;
   if (args.purpose === "voter") return claim.status === "submitted" || claim.status === "needsInformation" ? {} : null;
   const payout = claim.payoutId ? await ctx.db.get("fundPayouts", claim.payoutId) : null;
   if (payout?.fundId !== args.fundId || (payout.state !== "authorised" && payout.state !== "uncertain")) return null;
   const scope = { payoutId: payout._id, transferAttempt: payout.transferAttempt ?? 0 };
+  if (meetingAdmin) return scope;
   if (payout.senderId === userId) return scope;
   if (payout.state !== "uncertain") return null;
   const sender = payout.senderId && await getActiveFundMembership(ctx, payout.senderId, args.fundId);
@@ -282,7 +316,7 @@ export const linkEvidence = internalMutation({
 export const removeEvidence = mutation({
   args: { ...claimRef, evidenceId: v.id("fundClaimEvidence") }, returns: v.null(),
   handler: async (ctx, { evidenceId, ...args }) => {
-    const claim = await requireClaimOwner(ctx, args);
+    const { claim } = await requireClaimEditor(ctx, args);
     const file = await ctx.db.get("fundClaimEvidence", evidenceId);
     if (claim.status !== "draft" || file?.claimId !== claim._id) throw new ConvexError("File unavailable.");
     await ctx.storage.delete(file.storageId);

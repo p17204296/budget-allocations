@@ -8,6 +8,7 @@ const actions = {
   submit: { role: "the requester", instruction: "check what the fund could cover, attach evidence and submit the claim", label: "Go to the claim form", target: "claim-expense" },
   reply: { role: "the requester", instruction: "update the claim and reply to the treasurer’s message", label: "Go to claim messages", target: "claim-messages" },
   review: { role: "a treasurer", instruction: "check the claim and open a vote or ask for more information", label: "Review the claim", target: "claim-review" },
+  recordMeetingApproval: { role: "a fund administrator", instruction: "record the family’s in-person approval", label: "Record meeting approval", target: "claim-meeting-approval" },
   resolveVote: { role: "a treasurer", instruction: "review the hold and decide how the vote should proceed", label: "Review the vote on hold", target: "claim-vote" },
   retryPayment: { role: "a treasurer", instruction: "check why the payment is on hold and retry when the issue is resolved", label: "Review the payment hold", target: "claim-review" },
   preparePayment: { role: "a treasurer", instruction: "enter the receiving account name and send the payment for approval", label: "Prepare the payment", target: "claim-prepare-payment" },
@@ -21,8 +22,18 @@ const actions = {
   assignTreasurer: { role: "a fund administrator", instruction: "review the treasurer roles and payment checks in Fund Settings", label: "Open Fund Settings" },
 } satisfies Record<ClaimNextAction, { role: string; instruction: string; label: string; target?: string }>;
 
-export function FundClaimNextStep({ step, paymentReviewMode, onReviewRules, onFundSettings }: {
-  step: ClaimNextStep; paymentReviewMode?: PayoutReviewMode; onReviewRules: () => void; onFundSettings: () => void;
+function meetingInstruction(kind: ClaimNextAction, names: string[]) {
+  switch (kind) {
+    case "preparePayment":
+    case "approveTransfer": return "record who checked the recipient and amount before the transfer is sent";
+    case "recordTransfer": return `record the transfer and attach bank proof after ${names[0] ?? "the sending treasurer"} sends the money`;
+    case "confirmPayment":
+    case "confirmPaymentOnHold": return "record which treasurer checked the completed transfer and confirm the payment";
+  }
+}
+
+export function FundClaimNextStep({ step, paymentReviewMode, meetingRecorder, onReviewRules, onFundSettings }: {
+  step: ClaimNextStep; paymentReviewMode?: PayoutReviewMode; meetingRecorder: boolean; onReviewRules: () => void; onFundSettings: () => void;
 }) {
   if (step.kind === "finishVote") return <p>Voting has ended. The app is recording the outcome.</p>;
   if (step.kind === "vote") {
@@ -38,7 +49,8 @@ export function FundClaimNextStep({ step, paymentReviewMode, onReviewRules, onFu
   }
   const action = actions[step.kind];
   const solo = paymentReviewMode === "oneTreasurer";
-  const instruction = solo && step.kind === "preparePayment" ? "check and save the receiving bank account name before sending the transfer" : action.instruction;
+  const beforePayment = solo && step.kind === "preparePayment" ? "check and save the receiving bank account name before sending the transfer" : action.instruction;
+  const instruction = meetingRecorder ? meetingInstruction(step.kind, step.names) ?? beforePayment : beforePayment;
   const role = solo && (step.kind === "confirmPayment" || step.kind === "confirmPaymentOnHold") ? "a treasurer" : action.role;
   const contacts = step.morePeople && step.names.length ? [...step.names, `another eligible ${step.kind === "assignTreasurer" ? "administrator" : "treasurer"}`] : step.names;
   const contact = contacts.length ? listNames(contacts, "or") : role;

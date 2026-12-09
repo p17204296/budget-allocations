@@ -189,11 +189,14 @@ const applicationTables = {
     sharedWithTreasurers: v.boolean(), revision: v.number(), details: claimDetails,
     submittedAt: v.optional(v.number()), versionId: v.optional(v.id("constitutionVersions")),
     shareRequesterName: v.optional(v.boolean()),
+    openedOnBehalfBy: v.optional(v.id("users")), submittedOnBehalfBy: v.optional(v.id("users")),
     withdrawnAt: v.optional(v.number()),
     eventId: v.optional(v.id("fundClaims")), voteId: v.optional(v.id("fundVotes")), payoutId: v.optional(v.id("fundPayouts")),
     holdReason: v.optional(v.string()), publicSummary: v.optional(v.string()), publicAt: v.optional(v.number()),
   }).index("by_fund_and_claimant", ["fundId", "claimantId"])
     .index("by_fund_claimant_and_status", ["fundId", "claimantId", "status"])
+    .index("by_fund_claimant_status_and_recorder", ["fundId", "claimantId", "status", "openedOnBehalfBy"])
+    .index("by_fund_and_recorder", ["fundId", "openedOnBehalfBy"])
     .index("by_fund_and_shared", ["fundId", "sharedWithTreasurers"]).index("by_event", ["eventId"])
     .index("by_fund_and_public_at", ["fundId", "publicAt"]),
   fundClaimEvidence: defineTable({
@@ -213,6 +216,7 @@ const applicationTables = {
     ballotVisibility: v.optional(ballotVisibility),
     loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()), loanPlan: v.optional(loanPlan),
     showPendingVoterNames: v.optional(v.boolean()),
+    meeting: v.optional(v.object({ day: v.string(), reference: v.string() })),
   }).index("by_claim", ["claimId"]).index("by_fund_and_status", ["fundId", "status"])
     .index("by_fund_status_and_close", ["fundId", "status", "closesAt"]),
   fundBallots: defineTable({
@@ -224,6 +228,7 @@ const applicationTables = {
     amountPence: v.number(), state: payoutStatus, active: v.boolean(), settledDay: v.optional(v.string()),
     reviewMode: v.optional(payoutReviewMode),
     senderId: v.optional(v.id("users")), authorisedBy: v.optional(v.id("users")), confirmedBy: v.optional(v.id("users")), recordedBy: v.optional(v.id("users")),
+    authorisedOnBehalfOf: v.optional(v.id("users")), recordedOnBehalfOf: v.optional(v.id("users")), confirmedOnBehalfOf: v.optional(v.id("users")),
     payee: v.optional(v.string()), transferDay: v.optional(v.string()), bankReference: v.optional(v.string()),
     bankReferenceKey: v.optional(v.string()), actualPence: v.optional(v.number()),
     proofId: v.optional(v.id("fundClaimEvidence")), entryId: v.optional(v.id("fundLedgerEntries")),
