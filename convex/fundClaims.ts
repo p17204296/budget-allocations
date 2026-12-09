@@ -2,10 +2,11 @@ import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { claimCategory, claimDetails, claimEvidenceLimit, claimEvidencePurpose, claimEvidenceType, claimMessageKind, claimRef, claimStage, claimStatus, matchesClaimStage, type ClaimDetails } from "./claimValidators";
+import { claimCategory, claimDetails, claimEvidenceLimit, claimEvidencePurpose, claimEvidenceType, claimMessageKind, claimProgress, claimRef, claimStage, claimStatus, matchesClaimStage, type ClaimDetails } from "./claimValidators";
 import { decisionLimits } from "./fundDecisionValidators";
 import { paginated } from "./fundValidators";
 import { claimAccess, requireClaimOwner } from "./lib/claimAccess";
+import { readClaimProgress } from "./lib/claimProgress";
 import { getActiveFundMembership, getCurrentFundMember } from "./lib/fundAccess";
 import { claimEvidenceMaxMb } from "./lib/claimEvidenceLimit";
 import { fundMemberDisplayName, requireConstitutionConsent } from "./lib/constitutionConsent";
@@ -64,6 +65,7 @@ export const read = query({
     id: v.id("fundClaims"), owner: v.boolean(), status: claimStatus, revision: v.number(), details: claimDetails,
     sharedWithTreasurers: v.boolean(), submittedAt: v.optional(v.number()), claimant: v.optional(v.string()), evidenceMaxMb: v.number(),
     shareRequesterName: v.optional(v.boolean()),
+    progress: claimProgress,
     evidence: v.array(v.object({ id: v.id("fundClaimEvidence"), filename: v.string(), mimeType: claimEvidenceType, purpose: claimEvidencePurpose })),
   })),
   handler: async (ctx, { fundId, id }) => {
@@ -71,15 +73,16 @@ export const read = query({
     const access = normalId && await claimAccess(ctx, { fundId, id: normalId });
     if (!access) return null;
     const { claim, owner } = access;
-    const [expenseFiles, voterFiles, claimant] = await Promise.all([
+    const [expenseFiles, voterFiles, claimant, { progress }] = await Promise.all([
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", undefined)).take(claimEvidenceLimit),
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", "voter")).take(claimEvidenceLimit),
       owner ? undefined : fundMemberDisplayName(ctx, fundId, claim.claimantId),
+      readClaimProgress(ctx, claim, true),
     ]);
     return {
       id: claim._id, owner, status: claim.status, revision: claim.revision, details: claim.details,
       sharedWithTreasurers: claim.sharedWithTreasurers, submittedAt: claim.submittedAt, evidenceMaxMb: claimEvidenceMaxMb(),
-      claimant: claimant ?? undefined, shareRequesterName: owner ? claim.shareRequesterName ?? false : undefined,
+      claimant: claimant ?? undefined, shareRequesterName: owner ? claim.shareRequesterName ?? false : undefined, progress,
       evidence: [...expenseFiles, ...voterFiles].map((file) => ({ id: file._id, filename: file.filename, mimeType: file.mimeType, purpose: file.purpose })),
     };
   },

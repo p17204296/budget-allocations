@@ -132,11 +132,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .fund-loan-remaining strong { font-size: clamp(23px, 5vw, 32px); }
 .fund-payout-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px; border-radius: 9px; background: #e8f1ed; color: #214c40; }
 .fund-claim-filters { display: grid; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
-.fund-claim-filters p, .fund-claim-context p, .fund-claim-row-detail p { color: var(--ink-soft); max-width: 65ch; }
+.fund-claim-filters p, .fund-claim-row-detail p { color: var(--ink-soft); max-width: 65ch; }
 .fund-filter-row { display: flex; flex-wrap: wrap; gap: 7px; }
 .fund-filter-row button { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); padding: 7px 12px; background: var(--surface); font-size: 13px; font-weight: 650; text-align: left; }
 .fund-filter-row button[aria-pressed="true"] { background: #143b3d; border-color: #143b3d; color: #f0fbf8; }
-.fund-claim-context, .fund-claim-results, .fund-claim-rows { display: grid; gap: 10px; }
+.fund-claim-results, .fund-claim-rows { display: grid; gap: 10px; }
 .fund-claim-rows { list-style: none; }
 .fund-claim-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 14px; row-gap: 10px;
@@ -149,6 +149,29 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .fund-claim-row-detail p { font-size: 13px; }
 .fund-claim-row-amount { display: grid; gap: 2px; font-variant-numeric: tabular-nums; }
 .fund-claim-row-amount span { font-size: 12px; color: var(--ink-soft); }
+.fund-claim-timeline { display: grid; gap: 2px; max-width: 660px; --timeline-accent: #214c40; --timeline-tint: #e8f1ed; }
+.fund-claim-timeline[data-tone="waiting"] { --timeline-accent: #684311; --timeline-tint: #fff0d4; }
+.fund-claim-timeline[data-tone="closed"] { --timeline-accent: #753947; --timeline-tint: #f8e9eb; }
+.fund-claim-timeline > li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: start; }
+.fund-claim-timeline > li:not(:last-child)::before {
+  content: ""; position: absolute; inset-block: 19px -10px; inset-inline-start: 11px; width: 2px; background: var(--line);
+}
+.fund-claim-timeline > li:is([data-state="complete"], [data-state="stopped"])::before { background: #90b9ab; }
+.fund-timeline-dot {
+  position: relative; z-index: 1; display: grid; place-items: center; width: 16px; height: 16px; margin: 9px auto 0;
+  border: 2px solid #9baea4; border-radius: 50%; background: var(--surface);
+}
+.fund-timeline-dot svg { width: 10px; height: 10px; }
+.fund-claim-timeline [data-state="complete"] .fund-timeline-dot { color: #214c40; background: #e1f0e8; border-color: #579683; }
+.fund-claim-timeline [data-state="current"] .fund-timeline-dot { background: var(--timeline-accent); border: 3px solid var(--timeline-tint); box-shadow: 0 0 0 1px var(--timeline-accent); }
+.fund-timeline-content { padding: 6px 10px; overflow-wrap: anywhere; }
+.fund-timeline-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.fund-timeline-row strong { font-weight: 650; }
+.fund-timeline-current { font-size: 12px; font-weight: 600; }
+.fund-timeline-date, .fund-claim-timeline [data-state="upcoming"] .fund-timeline-row { color: var(--ink-soft); }
+.fund-timeline-date { font-size: 12px; }
+.fund-claim-timeline [data-state="current"] .fund-timeline-content { border-radius: 9px; background: var(--timeline-tint); color: var(--timeline-accent); }
+.fund-timeline-content > p { margin-top: 3px; }
 .fund-claim-row-amount strong { font-size: clamp(16px, 4vw, 22px); line-height: 1.25; }
 .fund-claim-row button { grid-column: 1 / -1; justify-self: start; }
 .fund-claim-results > button { justify-self: start; }

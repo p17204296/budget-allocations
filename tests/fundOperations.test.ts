@@ -305,7 +305,9 @@ describe("fund voting and payouts", () => {
     const vote = await openVote(closed);
     await admin.mutation(api.fundVotes.cast, { ...vote, yes: false });
     await second.mutation(api.fundVotes.cast, { ...vote, yes: false });
+    expect(await voter.query(api.fundDashboard.claim, closed)).toMatchObject({ status: "declined", progress: { sharedAt: now, votePassed: false } });
     const draft = await owner.mutation(api.fundClaims.openDraft, { fundId });
+    expect(await voter.query(api.fundDashboard.claim, { fundId, id: draft })).toBeNull();
     const args = { fundId, paginationOpts: page };
     expect((await voter.query(api.fundDashboard.claims, { ...args, stage: "active" })).page.map(({ id }) => id)).toEqual([active.id]);
     expect((await voter.query(api.fundDashboard.claims, { ...args, stage: "closed" })).page.map(({ id }) => id)).toEqual([closed.id]);
@@ -632,7 +634,7 @@ describe("fund voting and payouts", () => {
   });
 
   it("records mixed support as one payout, then applies repayments and write-offs once", async () => {
-    const { admin, owner, second, fundId, check, newClaim } = await setup();
+    const { admin, owner, second, voter, fundId, check, newClaim } = await setup();
     await check();
     const saved = await admin.mutation(api.fundConstitutionAdmin.save, { fundId, expected: null, data: {
       summary: "Synthetic loan rules", text: "Interest-free mixed support", changes: "Enable test loans", requiresAgreement: false,
@@ -650,6 +652,10 @@ describe("fund voting and payouts", () => {
     expect((await owner.query(api.fundDashboard.claims, awaiting)).page.map(({ id }) => id)).toContain(ref.id);
     const action = { fundId, payoutId: payout.id };
     await admin.mutation(api.fundPayouts.prepare, { ...action, payee: "Synthetic payee" });
+    expect(await owner.query(api.fundClaims.read, ref)).toMatchObject({ status: "approved", progress: { votePassed: true, paymentState: "prepared" } });
+    const shared = await voter.query(api.fundDashboard.claim, ref);
+    expect(shared).toMatchObject({ status: "approved", progress: { votePassed: true } });
+    expect(shared?.progress.paymentState).toBeUndefined();
     await second.mutation(api.fundPayouts.authorise, { ...action, reviewedRevision: 1 });
     const proofId = await admin.action(api.fundClaimFiles.upload, { ...ref, filename: "synthetic-transfer.pdf", bytes, purpose: "transfer" });
     await admin.mutation(api.fundPayouts.recordTransfer, { ...action, proofId, day: "2027-04-10", reference: "synthetic-loan", amountPence: 8000 });
@@ -658,6 +664,7 @@ describe("fund voting and payouts", () => {
     });
     await second.mutation(api.fundPayouts.confirm, { ...action, reviewedRevision: 1 });
     expect(await owner.query(api.fundPayouts.detail, ref)).toMatchObject({ state: "paid", actualPence: 8000, loanPence: 6000 });
+    expect(await voter.query(api.fundDashboard.claim, ref)).toMatchObject({ status: "paid", progress: { paidDay: "2027-04-10" } });
     expect((await owner.query(api.fundDashboard.claims, awaiting)).page).toEqual([]);
     const loan = (await owner.query(api.fundLoans.list, { fundId, paginationOpts: page })).page[0];
     expect(loan).toMatchObject({ supportPence: 8000, principalPence: 6000, installments: [{ day: "2027-05-31" }, { day: "2027-06-30" }, { day: "2027-07-31" }] });

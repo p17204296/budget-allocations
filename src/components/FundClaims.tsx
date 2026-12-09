@@ -12,6 +12,7 @@ import { useMemberConstitutionStatus } from "./FundConstitution";
 import { ConfirmDialog, PageHeader, SectionCard } from "./ui";
 import { claimStatusLabels as statusLabel, FundDecision, TreasurerLimitPreview } from "./FundDecisions";
 import { FundClaimGuidance } from "./FundClaimGuidance";
+import { FundClaimTimeline } from "./FundClaimTimeline";
 import { FundForm, pounds } from "./FundForm";
 
 type Claim = NonNullable<FunctionReturnType<typeof api.fundClaims.read>>;
@@ -37,6 +38,8 @@ export function FundClaims({ fundId, claimId, onList, onOpen, onReviewRules }: {
       {!claimId ? <ClaimLists fundId={fundId} onOpen={onOpen} /> : claim === undefined ? <p role="status">Opening claim…</p>
         : claim === null ? <SharedClaim fundId={fundId} claimId={claimId} />
         : <>
+          <FundClaimTimeline status={claim.status} progress={claim.progress} owner={claim.owner}
+            helpRequested={claim.status === "draft" && claim.sharedWithTreasurers} />
           {(claim.status === "voting" || claim.status === "approved") && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
           <ClaimDetail key={claim.id} fundId={fundId} claim={claim} onReviewRules={onReviewRules} />
           {claim.status !== "voting" && claim.status !== "approved" && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
@@ -129,8 +132,9 @@ function SharedClaim({ fundId, claimId }: { fundId: Id<"funds">; claimId: string
   return <>
     <SectionCard title={claim.summary} bodyClassName="fund-card-body">
       <ClaimRequester {...claim} />
-      <p>{statusLabel[claim.status]}{claim.paidPence === undefined ? "" : ` · ${money.format(claim.paidPence / 100)} on ${claim.day}`}</p>
+      {claim.paidPence !== undefined && <p>{money.format(claim.paidPence / 100)} paid</p>}
     </SectionCard>
+    <FundClaimTimeline status={claim.status} progress={claim.progress} owner={claim.owner} />
     <FundDecision fundId={fundId} claimId={claimId} sharedId={claim.id} />
   </>;
 }
@@ -193,11 +197,6 @@ function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; cl
   const editing = claim.owner && (claim.status === "draft" || claim.status === "needsInformation");
   return (
     <>
-      <div className="fund-claim-context">
-        <span className="fund-status-pill" data-status={claim.status} role="status">{statusLabel[claim.status]}</span>
-        {editing && <p>{claim.status === "draft" ? "Check what the fund could cover, add evidence, then send your request to the treasurers."
-          : "Update the details requested by your treasurer, save, then reply to send the claim back for review."}</p>}
-      </div>
       {!claim.owner && claim.submittedAt && <TreasurerLimitPreview fundId={fundId} id={claim.id} status={claim.status} />}
       {editing ? <ClaimDraft claim={claim} fundId={fundId} locked={claim.status === "needsInformation" && sendingMessage} /> : <ClaimSummary details={claim.details} />}
       <ClaimEvidence claim={claim} fundId={fundId} />

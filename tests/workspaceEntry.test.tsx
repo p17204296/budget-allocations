@@ -32,6 +32,7 @@ vi.mock("convex/react", () => ({
       case "fundClaims:read": return {
         id: "test-claim", owner: true, status: "needsInformation", revision: 1, evidence: [],
         details: { category: "repairs", description: "Original expense" }, evidenceMaxMb: 4,
+        progress: { submittedAt: Date.UTC(2026, 11, 6, 12), voteOnHold: false, votePassed: false },
       };
       default: return undefined;
     }
@@ -117,6 +118,8 @@ it("keeps the budget logo on the fund and requires saving expense edits before r
 
   expect(screen.getByRole("button", { name: "Example Fund, switch workspace" }).querySelector("img")?.getAttribute("src"))
     .toBe("/budget-allocations-logo.png");
+  expect(screen.getByRole("region", { name: "Claim timeline" }).querySelector('[aria-current="step"]')?.textContent)
+    .toContain("Update your claim and reply to the treasurer’s message.");
   fireEvent.change(screen.getByRole("textbox", { name: "Brief explanation" }), { target: { value: "Updated expense" } });
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Here are the details." } });
   const reply = screen.getByRole("button", { name: "Send reply" });

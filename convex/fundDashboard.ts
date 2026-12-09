@@ -2,10 +2,11 @@ import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
-import { claimCategories, claimCategory, claimStage, claimStatus, matchesClaimStage } from "./claimValidators";
+import { claimCategories, claimCategory, claimProgress, claimStage, claimStatus, matchesClaimStage } from "./claimValidators";
 import { proposedFundRules } from "./constitutionRules";
 import { fundRole, paginated } from "./fundValidators";
 import { getCurrentFundMember } from "./lib/fundAccess";
+import { readClaimProgress } from "./lib/claimProgress";
 import { constitutionConsent, fundMemberDisplayName } from "./lib/constitutionConsent";
 import { contributionMonth, contributionProgram, includedForMonth } from "./lib/contributionSchedule";
 import { cashPeriod, getAccount, needsBankCheck } from "./lib/fundLedger";
@@ -161,6 +162,7 @@ export const claim = query({
   args: { ...fund, id: v.string() },
   returns: v.union(v.null(), v.object({
     id: v.id("fundClaims"), summary: v.string(), status: claimStatus, ...requesterFields, category: v.optional(claimCategory), paidPence: v.optional(v.number()), day: v.optional(v.string()),
+    progress: claimProgress,
   })),
   handler: async (ctx, { fundId, id }) => {
     const member = await getCurrentFundMember(ctx, fundId);
@@ -168,8 +170,10 @@ export const claim = query({
     const claimId = ctx.db.normalizeId("fundClaims", id);
     const item = claimId && await ctx.db.get("fundClaims", claimId);
     if (!item || item.fundId !== fundId || !item.publicAt || !item.publicSummary) return null;
-    const [payout, name] = await Promise.all([item.payoutId ? ctx.db.get("fundPayouts", item.payoutId) : null, requester(ctx, item, member)]);
-    return { id: item._id, summary: item.publicSummary, status: item.status, category: item.details.category, ...name,
-      paidPence: payout?.state === "paid" ? payout.actualPence ?? payout.amountPence : undefined, day: payout?.settledDay };
+    const [name, { progress, paidPence }] = await Promise.all([
+      requester(ctx, item, member), readClaimProgress(ctx, item, false),
+    ]);
+    return { id: item._id, summary: item.publicSummary, status: item.status, category: item.details.category, ...name, progress,
+      paidPence, day: progress.paidDay };
   },
 });

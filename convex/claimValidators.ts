@@ -1,4 +1,5 @@
 import { v, type Infer } from "convex/values";
+import { payoutStatus } from "./fundDecisionValidators";
 
 export const claimCategory = v.union(
   v.literal("repairs"), v.literal("medical"), v.literal("funeral"), v.literal("insurance"),
@@ -22,6 +23,11 @@ export const claimDetails = v.object({
 });
 export const claimStatus = v.union(v.literal("draft"), v.literal("submitted"), v.literal("needsInformation"), v.literal("withdrawn"),
   v.literal("voting"), v.literal("paymentHold"), v.literal("approved"), v.literal("paid"), v.literal("declined"));
+export const claimProgress = v.object({
+  submittedAt: v.optional(v.number()), sharedAt: v.optional(v.number()), withdrawnAt: v.optional(v.number()),
+  voteOnHold: v.boolean(), votePassed: v.boolean(),
+  paymentState: v.optional(payoutStatus), paymentReservedAt: v.optional(v.number()), paidDay: v.optional(v.string()),
+});
 export const claimEvidenceType = v.union(v.literal("application/pdf"), v.literal("image/jpeg"), v.literal("image/png"));
 export const claimEvidencePurpose = v.optional(v.union(v.literal("voter"), v.literal("transfer")));
 export const claimMessageKind = v.union(v.literal("help"), v.literal("request"), v.literal("reply"));
@@ -29,6 +35,8 @@ export const claimRef = { fundId: v.id("funds"), id: v.id("fundClaims") };
 export const claimEvidenceLimit = 5;
 
 export type ClaimDetails = Infer<typeof claimDetails>;
+export type ClaimStatus = Infer<typeof claimStatus>;
+export type ClaimProgress = Infer<typeof claimProgress>;
 export type ClaimEvidenceType = Infer<typeof claimEvidenceType>;
 
 export const claimStage = v.union(v.literal("active"), v.literal("awaitingPayment"), v.literal("approved"), v.literal("closed"), v.literal("all"));
