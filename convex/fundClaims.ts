@@ -72,12 +72,12 @@ export const read = query({
     const normalId = ctx.db.normalizeId("fundClaims", id);
     const access = normalId && await claimAccess(ctx, { fundId, id: normalId });
     if (!access) return null;
-    const { claim, owner } = access;
+    const { claim, owner, membership } = access;
     const [expenseFiles, voterFiles, claimant, { progress }] = await Promise.all([
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", undefined)).take(claimEvidenceLimit),
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", "voter")).take(claimEvidenceLimit),
       owner ? undefined : fundMemberDisplayName(ctx, fundId, claim.claimantId),
-      readClaimProgress(ctx, claim, true),
+      readClaimProgress(ctx, claim, membership, true),
     ]);
     return {
       id: claim._id, owner, status: claim.status, revision: claim.revision, details: claim.details,

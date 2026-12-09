@@ -24,22 +24,22 @@ export function fundError(reason: unknown) {
     reason instanceof Error ? reason.message : "Couldn’t complete the action. Try again.";
 }
 
-export function FundField({ name, label, type = "text", optional, maxLength = 300 }: {
-  name: string; label: string; type?: "text" | "date" | "decimal"; optional?: boolean; maxLength?: number;
+export function FundField({ name, label, type = "text", optional, maxLength = 300, defaultValue }: {
+  name: string; label: string; type?: "text" | "date" | "decimal"; optional?: boolean; maxLength?: number; defaultValue?: string;
 }) {
   return <label>{label}
     <input className="form-input" name={name} type={type === "date" ? "date" : "text"} required={!optional}
-      maxLength={maxLength} inputMode={type === "decimal" ? "decimal" : undefined} />
+      maxLength={maxLength} inputMode={type === "decimal" ? "decimal" : undefined} defaultValue={defaultValue} />
   </label>;
 }
 
-export function FundForm({ label, submit, children }: {
-  label: string; submit: (data: FormData) => Promise<unknown>; children?: ReactNode;
+export function FundForm({ id, label, submit, children }: {
+  id?: string; label: string; submit: (data: FormData) => Promise<unknown>; children?: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  return <SaveForm className="fund-form" saveTitle={label} saveLabel={label} saving={busy} inert={busy}
+  return <SaveForm id={id} tabIndex={id ? -1 : undefined} className="fund-form" saveTitle={label} saveLabel={label} saving={busy} inert={busy}
     onSubmit={(event) => {
       event.preventDefault();
       if (busy) return;

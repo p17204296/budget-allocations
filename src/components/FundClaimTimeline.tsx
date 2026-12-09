@@ -1,6 +1,15 @@
 import type { ClaimProgress, ClaimStatus } from "../../convex/claimValidators";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
+import { FundClaimNextStep } from "./FundClaimNextStep";
 import { Icon, SectionCard } from "./ui";
+
+const progressId = "claim-progress";
+
+export function focusClaimProgress() {
+  const progress = document.getElementById(progressId);
+  progress?.focus({ preventScroll: true });
+  progress?.scrollIntoView({ block: "start" });
+}
 
 const stages = ["draft", "review", "vote", "payment", "paid"] as const;
 type Stage = typeof stages[number];
@@ -20,6 +29,23 @@ const paymentSteps = {
   paid: "The treasurers confirmed the bank payment.",
   released: "The claim has gone back for review.",
 } satisfies Record<NonNullable<ClaimProgress["paymentState"]>, string>;
+
+function paymentLabel(status: ClaimStatus, progress: ClaimProgress) {
+  if (paymentOnHold(status, progress)) return "Payment on hold";
+  if (status !== "approved") return "Bank payment";
+  switch (progress.nextStep?.kind) {
+    case "preparePayment": return "Payment approved";
+    case "approveTransfer": return "Transfer needs approval";
+    case "recordTransfer": return "Ready to send from the bank";
+    case "confirmPayment": return "Transfer recorded";
+    default: return "Bank payment";
+  }
+}
+
+function paymentOnHold(status: ClaimStatus, progress: ClaimProgress) {
+  const action = progress.nextStep?.kind;
+  return status === "paymentHold" || progress.paymentState === "uncertain" || action === "checkBank" || action === "recoverTransfer" || action === "confirmPaymentOnHold";
+}
 
 function stepsFor(status: ClaimStatus, progress: ClaimProgress, owner: boolean, helpRequested: boolean): Step[] {
   const { submittedAt, sharedAt, withdrawnAt, voteOnHold, votePassed, paymentState, paymentReservedAt, paidDay } = progress;
@@ -42,7 +68,7 @@ function stepsFor(status: ClaimStatus, progress: ClaimProgress, owner: boolean, 
       note: voteOnHold ? "A treasurer needs to review the proposal before voting can continue." : "Eligible members can vote on the proposal.",
     },
     payment: {
-      stage: "payment", label: status === "paymentHold" || paymentState === "uncertain" ? "Payment on hold" : "Bank payment",
+      stage: "payment", label: paymentLabel(status, progress),
       date: paymentReservedAt, dateLabel: "Approved for payment",
       note: status === "paymentHold" ? "The vote passed. The treasurers need to resolve the hold before sending money."
         : paymentState ? paymentSteps[paymentState] : "The treasurers are arranging and checking the bank payment.",
@@ -61,15 +87,17 @@ function stepsFor(status: ClaimStatus, progress: ClaimProgress, owner: boolean, 
   return stages.map((stage) => steps[stage]);
 }
 
-export function FundClaimTimeline({ status, progress, owner, helpRequested = false }: {
+export function FundClaimTimeline({ status, progress, owner, helpRequested = false, onReviewRules, onFundSettings }: {
   status: ClaimStatus; progress: ClaimProgress; owner: boolean; helpRequested?: boolean;
+  onReviewRules: () => void; onFundSettings: () => void;
 }) {
   const steps = stepsFor(status, progress, owner, helpRequested);
   const active = steps.findIndex(({ stage }) => stage === currentStage[status]);
-  const onHold = status === "paymentHold" || progress.paymentState === "uncertain" || (status === "voting" && progress.voteOnHold);
+  const onHold = paymentOnHold(status, progress) || (status === "voting" && progress.voteOnHold);
   const tone = status === "declined" || status === "withdrawn" ? "closed" : status === "needsInformation" || onHold ? "waiting" : "normal";
   return <SectionCard title="Claim timeline" id="fund-claim-timeline" bodyClassName="fund-card-body">
-    <ol className="fund-claim-timeline" role="list" data-tone={tone}>
+    <p className="sr-only" role="status">Claim stage {steps[active]?.label}</p>
+    <ol id={progressId} tabIndex={-1} className="fund-claim-timeline" role="list" data-tone={tone}>
       {steps.map(({ stage, label, note, date, dateLabel }, index) => {
         const state = index === active ? "current" : status === "withdrawn" && index === active - 1 ? "stopped"
           : index < active ? "complete" : "upcoming";
@@ -84,7 +112,8 @@ export function FundClaimTimeline({ status, progress, owner, helpRequested = fal
               </span>}
               {state !== "current" && <span className="sr-only">{state === "complete" ? "Completed" : state === "stopped" ? "Reached before withdrawal" : "Upcoming"}</span>}
             </div>
-            {state === "current" && <p>{note}</p>}
+            {state === "current" && (progress.nextStep
+              ? <FundClaimNextStep step={progress.nextStep} onReviewRules={onReviewRules} onFundSettings={onFundSettings} /> : <p>{note}</p>)}
           </div>
         </li>;
       })}

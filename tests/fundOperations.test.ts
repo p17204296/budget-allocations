@@ -566,9 +566,14 @@ describe("fund voting and payouts", () => {
     expect(await owner.query(api.fundPayouts.detail, claim)).toMatchObject({ state: "paid" });
   });
 
-  it("publishes names only after a named vote closes and keeps legacy votes private", async () => {
+  it("shows who can still vote by name on named votes and keeps choices private until close", async () => {
     const { t, admin, second, owner, voter, outsider, fundId, members, accept, check, newClaim, openVote } = await setup();
     const fund = { fundId };
+    await t.run(async (ctx) => {
+      const membership = await ctx.db.get("fundMemberships", members.voter);
+      if (!membership) throw new Error("Expected a voter.");
+      await ctx.db.patch("users", membership.userId, { name: "Synthetic voter" });
+    });
     await check(190000);
     expect(await owner.query(api.fundVotes.settings, fund)).toBe("anonymous");
     expect(await outsider.query(api.fundVotes.settings, fund)).toBeNull();
@@ -582,6 +587,7 @@ describe("fund voting and payouts", () => {
     await admin.mutation(api.fundVotes.cast, { ...anonymousVote, yes: true });
     await admin.mutation(api.fundVotes.setVisibility, { fundId, visibility: "named" });
     expect(await voter.query(api.fundVotes.detail, anonymousClaim)).toMatchObject({ visibility: "anonymous", ballot: null });
+    expect((await voter.query(api.fundDashboard.claim, anonymousClaim))?.progress.nextStep).toMatchObject({ kind: "vote", names: [], remaining: 2 });
     await second.mutation(api.fundVotes.cast, { ...anonymousVote, yes: true });
     expect(await admin.query(api.fundVotes.namedBallots, anonymousVote)).toBeNull();
     expect(await admin.query(api.fundVotes.detail, anonymousClaim)).toMatchObject({ status: "passed", ballot: true, visibility: "anonymous" });
@@ -590,11 +596,24 @@ describe("fund voting and payouts", () => {
     await expect(second.mutation(api.fundVotes.start, { ...namedClaim, amountPence: 8000, publicSummary: "Urgent repair", expectedVisibility: "anonymous" }))
       .rejects.toThrow(/privacy changed/);
     const namedVote = await openVote(namedClaim);
+    expect((await owner.query(api.fundClaims.read, namedClaim))?.progress.nextStep).toMatchObject({ kind: "vote", remaining: 3,
+      names: expect.arrayContaining(["Synthetic administrator", "Synthetic member", "Synthetic voter"]) });
+    await t.run((ctx) => ctx.db.patch("fundVotes", namedVote.voteId, { showPendingVoterNames: undefined }));
+    expect((await owner.query(api.fundClaims.read, namedClaim))?.progress.nextStep).toMatchObject({ kind: "vote", remaining: 3, names: [] });
+    await t.run((ctx) => ctx.db.patch("fundVotes", namedVote.voteId, { showPendingVoterNames: true }));
     await expect(admin.mutation(api.fundVotes.cast, { ...namedVote, yes: true })).rejects.toThrow(/Review who can see your ballot/);
     const namedBallot = { ...namedVote, expectedVisibility: "named" } as const;
     await admin.mutation(api.fundVotes.cast, { ...namedBallot, yes: true });
     await second.mutation(api.fundVotes.cast, { ...namedBallot, yes: false });
-    expect(await owner.query(api.fundVotes.detail, namedClaim)).toMatchObject({ visibility: "named", status: "open" });
+    const openDetail = await owner.query(api.fundVotes.detail, namedClaim);
+    expect(openDetail).toMatchObject({ visibility: "named", status: "open", votesCast: 2 });
+    expect(openDetail?.yes).toBeUndefined();
+    expect(openDetail?.no).toBeUndefined();
+    const openHistory = (await owner.query(api.fundVotes.history, { ...namedClaim, paginationOpts: page })).page[0];
+    expect(openHistory?.yes).toBeUndefined();
+    expect(openHistory?.no).toBeUndefined();
+    expect((await owner.query(api.fundClaims.read, namedClaim))?.progress.nextStep).toMatchObject({ kind: "vote", names: ["Synthetic voter"], remaining: 1 });
+    expect((await voter.query(api.fundDashboard.claim, namedClaim))?.progress.nextStep).toMatchObject({ canVote: false, reviewRules: true });
     expect(await admin.query(api.fundVotes.namedBallots, namedVote)).toBeNull();
     await admin.mutation(api.fundVotes.setVisibility, { fundId, visibility: "anonymous" });
     await accept(voter);
@@ -654,17 +673,23 @@ describe("fund voting and payouts", () => {
     await admin.mutation(api.fundPayouts.prepare, { ...action, payee: "Synthetic payee" });
     expect(await owner.query(api.fundClaims.read, ref)).toMatchObject({ status: "approved", progress: { votePassed: true, paymentState: "prepared" } });
     const shared = await voter.query(api.fundDashboard.claim, ref);
-    expect(shared).toMatchObject({ status: "approved", progress: { votePassed: true } });
+    expect(shared).toMatchObject({ status: "approved", progress: { votePassed: true,
+      nextStep: { kind: "approveTransfer", names: ["Synthetic member"], canAct: false } } });
     expect(shared?.progress.paymentState).toBeUndefined();
     await second.mutation(api.fundPayouts.authorise, { ...action, reviewedRevision: 1 });
+    expect((await admin.query(api.fundClaims.read, ref))?.progress.nextStep).toMatchObject({ kind: "recordTransfer", canAct: true });
+    expect((await voter.query(api.fundDashboard.claim, ref))?.progress.nextStep).toMatchObject({ kind: "recordTransfer", names: ["Synthetic administrator"], canAct: false });
     const proofId = await admin.action(api.fundClaimFiles.upload, { ...ref, filename: "synthetic-transfer.pdf", bytes, purpose: "transfer" });
     await admin.mutation(api.fundPayouts.recordTransfer, { ...action, proofId, day: "2027-04-10", reference: "synthetic-loan", amountPence: 8000 });
     expect(await second.query(api.fundPayouts.detail, ref)).toMatchObject({
       state: "sent", recordedProof: { id: proofId, filename: "synthetic-transfer.pdf", mimeType: "application/pdf" },
     });
+    expect((await second.query(api.fundClaims.read, ref))?.progress.nextStep).toMatchObject({ kind: "confirmPayment", canAct: true });
+    expect((await admin.query(api.fundClaims.read, ref))?.progress.nextStep).toMatchObject({ kind: "confirmPayment", canAct: false });
     await second.mutation(api.fundPayouts.confirm, { ...action, reviewedRevision: 1 });
     expect(await owner.query(api.fundPayouts.detail, ref)).toMatchObject({ state: "paid", actualPence: 8000, loanPence: 6000 });
     expect(await voter.query(api.fundDashboard.claim, ref)).toMatchObject({ status: "paid", progress: { paidDay: "2027-04-10" } });
+    expect((await voter.query(api.fundDashboard.claim, ref))?.progress.nextStep).toBeUndefined();
     expect((await owner.query(api.fundDashboard.claims, awaiting)).page).toEqual([]);
     const loan = (await owner.query(api.fundLoans.list, { fundId, paginationOpts: page })).page[0];
     expect(loan).toMatchObject({ supportPence: 8000, principalPence: 6000, installments: [{ day: "2027-05-31" }, { day: "2027-06-30" }, { day: "2027-07-31" }] });

@@ -6,6 +6,10 @@ import { evaluateClaim } from "./fundEligibility";
 import { audit, changeReserved } from "./fundLedger";
 import { currentConstitution } from "./publishConstitution";
 
+export function showsPendingVoterNames(vote: Doc<"fundVotes">) {
+  return vote.ballotVisibility === "named" && vote.showPendingVoterNames === true;
+}
+
 export async function voteBlock(ctx: QueryCtx, claim: Doc<"fundClaims">, vote: Doc<"fundVotes">, now: number) {
   if (claim.voteId !== vote._id || claim.revision !== vote.claimRevision || claim.status !== "voting") return "The claim changed after this vote opened.";
   const [current, original, currentConsent, claimant, ...voters] = await Promise.all([

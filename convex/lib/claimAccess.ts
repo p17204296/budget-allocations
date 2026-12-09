@@ -8,7 +8,7 @@ export async function claimAccess(ctx: QueryCtx, { fundId, id }: { fundId: Id<"f
   if (!membership || claim?.fundId !== fundId) return null;
   const owner = claim.claimantId === membership.userId;
   if (!owner && !(claim.sharedWithTreasurers && membership.roles.includes("treasurer"))) return null;
-  return { claim, owner, userId: membership.userId };
+  return { claim, owner, userId: membership.userId, membership };
 }
 
 export async function requireClaimOwner(ctx: QueryCtx, args: { fundId: Id<"funds">; id: Id<"fundClaims"> }) {

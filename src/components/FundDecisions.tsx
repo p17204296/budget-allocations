@@ -9,6 +9,7 @@ import { amount, field, FundField, FundForm, fundError, pounds } from "./FundFor
 import { PdfPreview } from "./PdfPreview";
 import { FundClaimGuidance, FundImpact } from "./FundClaimGuidance";
 import { FundSupportBreakdown } from "./FundSupportBreakdown";
+import { focusClaimProgress } from "./FundClaimTimeline";
 
 type FundRef = { fundId: Id<"funds"> };
 type ClaimRef = FundRef & { id: Id<"fundClaims"> };
@@ -25,7 +26,7 @@ export function TreasurerLimitPreview({ fundId, id, status }: ClaimRef & { statu
   const visible = status === "submitted" || status === "needsInformation" || status === "paymentHold";
   const limits = useQuery(api.fundVotes.review, visible ? { fundId, id } : "skip");
   if (!visible) return null;
-  return <SectionCard title="Check against the fund rules" bodyClassName="fund-card-body">
+  return <SectionCard title="Check against the fund rules" id="claim-review" bodyClassName="fund-card-body">
     {limits === undefined ? <p role="status">Checking the current limits…</p>
       : limits ? <FundClaimGuidance limits={limits} requested={limits.requested} />
       : <p>The fund needs current rules before a treasurer can check this claim.</p>}
@@ -71,7 +72,7 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
     } catch (reason) { setError(fundError(reason)); }
     finally { setBusy(false); }
   }
-  return <SectionCard title="Proposal and vote" bodyClassName="fund-card-body fund-ballot-body">
+  return <SectionCard title="Proposal and vote" id="claim-vote" bodyClassName="fund-card-body fund-ballot-body">
     <div className="fund-ballot-heading">
       <div><span className="fund-status-pill" data-status={vote.status === "open" ? "voting" : vote.status === "passed" ? "approved" : vote.status}>{voteLabels[vote.status]}</span>
         <h3>{vote.summary}</h3><p>Fund rules · Version {vote.version}</p></div>
@@ -81,9 +82,11 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
     <FundSupportBreakdown totalPence={vote.amountPence} loanPence={vote.loanPence} />
     {vote.loanTerms && <p>{vote.loanTerms}</p>}
     {vote.loanPlan && <p>{vote.loanPlan.installments} monthly instalments from {vote.loanPlan.firstDueDay}.</p>}
-    <p><strong>{vote.yes} yes · {vote.no} no</strong>. {vote.yesRequired} of {vote.voters} eligible voters must vote yes{vote.spending.exception ? " to approve this exception" : ""}.</p>
+    <p><strong>{vote.yes === undefined ? `${vote.votesCast} of ${vote.voters} votes cast` : `${vote.yes} yes · ${vote.no} no`}</strong>. {vote.yesRequired} of {vote.voters} eligible voters must vote yes{vote.spending.exception ? " to approve this exception" : ""}.</p>
     <p>Closes {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }).format(vote.closesAt)} London time</p>
-    {vote.visibility === "named" ? <p><strong>Named vote.</strong> Fund members can see each voter’s name and choice after voting closes.</p>
+    {vote.visibility === "named" ? <p><strong>Named vote.</strong> {vote.showPendingVoterNames
+      ? "Fund members can see who still needs to vote. The yes and no totals and each voter’s choice are shown after voting closes."
+      : "Fund members can see each voter’s name and choice after voting closes."}</p>
       : <p><strong>Anonymous vote.</strong> Fund members see the totals. You can see your own choice.</p>}
     {vote.holdReason && <p>{vote.holdReason}</p>}
     {vote.agreementRequired && <p>Read and agree to the current fund rules before voting.</p>}
@@ -143,7 +146,7 @@ function ManageDecision({ fundId, id, claim, vote }: ClaimRef & { claim: Claim; 
       });
       setSupportType("");
     }}>
-      <p>This proposal will use {visibility === "named" ? "named voting. Voter names and choices become visible after it closes." : "anonymous voting."}</p>
+      <p>This proposal will use {visibility === "named" ? "named voting. Members can see who still needs to vote and see choices once voting closes." : "anonymous voting."}</p>
       <label>Total support proposed (£)<input className="form-input" name="pounds" type="text" inputMode="decimal"
         placeholder={`Up to ${pounds(limits.maximum)}`} required /></label>
       {rules.allowLoans ? <label>How will the fund help?
@@ -205,7 +208,7 @@ function VoteHistory({ fundId, id, currentVoteId }: ClaimRef & { currentVoteId?:
   return <Card><details className="surface-body"><summary>Vote history</summary>
     <ul className="fund-admin-list">{votes.results.map((vote) => <li key={vote.id}>
       <strong>{formatConstitutionDate(vote.at)} · {voteLabels[vote.status]} · {pounds(vote.amountPence)}</strong>
-      <p>Version {vote.version} · {vote.yes} yes, {vote.no} no · {vote.yesRequired} of {vote.voterCount} required</p>
+      <p>Version {vote.version} · {vote.yes === undefined ? `${vote.votesCast} votes cast` : `${vote.yes} yes, ${vote.no} no`} · {vote.yesRequired} of {vote.voterCount} required</p>
       {vote.reason && <p>{vote.reason}</p>}
       {vote.id !== currentVoteId && vote.visibility === "named" && vote.status !== "open" && vote.status !== "held" &&
         <NamedBallots fundId={fundId} voteId={vote.id} />}
@@ -281,7 +284,10 @@ function PayoutActions({ args, payout, maxMb }: { args: ClaimRef; payout: Payout
     {payout.state === "sent" && (!payout.canAct || !canConfirmTransfer) && <p>Another treasurer will check the screenshot against the bank before the claim shows as paid.</p>}
     {payout.canAct && <>
       {(payout.state === "reserved" || (payout.state === "prepared" && payout.isSender)) && (
-        <FundForm label="Send for approval" submit={(data) => prepare({ ...ref, payee: field(data, "payee") })}>
+        <FundForm id="claim-prepare-payment" label="Send for approval" submit={async (data) => {
+          await prepare({ ...ref, payee: field(data, "payee") });
+          focusClaimProgress();
+        }}>
           <p><strong>Prepare the payment.</strong> Another treasurer checks the details before you can send money from the bank.</p>
           <label>Name on the bank account receiving the money
             <input className="form-input" name="payee" maxLength={300} required defaultValue={payout.payee} aria-describedby="fund-payment-recipient-help" />
@@ -289,12 +295,15 @@ function PayoutActions({ args, payout, maxMb }: { args: ClaimRef; payout: Payout
           <p id="fund-payment-recipient-help">Enter the account holder’s name as it appears in your banking app. This could be the family member or the organisation being paid.</p>
         </FundForm>
       )}
-      {payout.state === "prepared" && !payout.isSender && <FundForm key={payout.preparationRevision} label="Approve bank transfer"
-        submit={() => authorise({ ...ref, reviewedRevision: payout.preparationRevision })}>
+      {payout.state === "prepared" && !payout.isSender && <FundForm key={payout.preparationRevision} id="claim-approve-payment" label="Approve bank transfer"
+        submit={async () => {
+          await authorise({ ...ref, reviewedRevision: payout.preparationRevision });
+          focusClaimProgress();
+        }}>
         <p>Check the receiving account name and amount against the proposal members approved before giving the sender permission to pay.</p>
         <ConfirmInput text="I checked who will receive the money, how much, and what members approved." />
       </FundForm>}
-      {payout.state === "prepared" && <details><summary>Reset preparation</summary>
+      {payout.state === "prepared" && <details><summary id="claim-reset-payment">Reset preparation</summary>
         <FundForm label="Reset preparation" submit={(data) => reset({ ...ref, reason: field(data, "reason") })}><FundField name="reason" label="Reason for resetting" /></FundForm>
       </details>}
       {(payout.state === "reserved" || payout.state === "prepared") && <details><summary>Release funds and return to review</summary>
@@ -302,7 +311,7 @@ function PayoutActions({ args, payout, maxMb }: { args: ClaimRef; payout: Payout
           <FundField name="reason" label="Reason to return to review" />
         </FundForm>
       </details>}
-      {canRecordTransfer && <FundForm label="Record that the money was sent" submit={async (data) => {
+      {canRecordTransfer && <FundForm id="claim-record-payment" label="Mark transfer as sent" submit={async (data) => {
         const day = field(data, "day");
         const reference = field(data, "reference");
         const amountPence = amount(data);
@@ -316,12 +325,13 @@ function PayoutActions({ args, payout, maxMb }: { args: ClaimRef; payout: Payout
         }
         if (!proofId) throw new Error("Attach the bank screenshot or receipt for this payment.");
         await record({ ...ref, proofId, day, reference, amountPence });
+        focusClaimProgress();
       }}>
         <p>{payout.state === "authorised" ? "After you send the money in your banking app, record the payment here."
           : "Check the bank before recording this payment. If the money went out, record what the bank shows."}</p>
         <FundField name="day" label="Date you sent the money" type="date" />
         <FundField name="reference" label="Bank transfer reference" />
-        <FundField name="pounds" label="Amount you sent (£)" type="decimal" />
+        <FundField name="pounds" label="Amount you sent (£)" type="decimal" defaultValue={(payout.amountPence / 100).toFixed(2)} />
         {payout.attemptProof.length > 0 && <label>Use a screenshot or receipt already attached
           <select className="form-input" value={selectedProof ?? ""} onChange={(event) =>
             setProof(payout.attemptProof.find((file) => file.id === event.target.value)?.id)}>
@@ -333,19 +343,21 @@ function PayoutActions({ args, payout, maxMb }: { args: ClaimRef; payout: Payout
           <input ref={screenshot} type="file" name="proof" accept=".pdf,.png,.jpg,.jpeg" required={!selectedProof} />
         </label>
       </FundForm>}
-      {(payout.state === "authorised" || payout.state === "sent") && <details><summary>Report an uncertain outcome</summary>
+      {(payout.state === "authorised" || payout.state === "sent") && <details><summary id="claim-check-payment">Report an uncertain outcome</summary>
         <FundForm label="Keep reservation on hold" submit={(data) => uncertain({ ...ref, reason: field(data, "reason") })}>
           <FundField name="reason" label="What needs checking at the bank" />
         </FundForm>
       </details>}
-      {canConfirmTransfer && <>
+      {canConfirmTransfer && <div id="claim-confirm-payment" tabIndex={-1} className="fund-confirm-payment">
         {payout.recordedProof && <ClaimAttachment {...args} file={payout.recordedProof} />}
-        <FundForm key={payout.transferRevision} label="Confirm payment and mark as paid" submit={(data) =>
-          confirm({ ...ref, reviewedRevision: payout.transferRevision, discrepancyReason: field(data, "reason") || undefined })}>
+        <FundForm key={payout.transferRevision} label="Confirm payment and mark as paid" submit={async (data) => {
+          await confirm({ ...ref, reviewedRevision: payout.transferRevision, discrepancyReason: field(data, "reason") || undefined });
+          focusClaimProgress();
+        }}>
           <ConfirmInput text="I checked the screenshot or receipt and confirmed the money left the bank." />
           <FundField name="reason" label="If the amount differs, explain what the bank shows" optional />
         </FundForm>
-      </>}
+      </div>}
       {payout.state === "uncertain" && !payout.isSender && !payout.isRecorder && <FundForm key={payout.transferRevision}
         label="Record that no transfer moved" submit={(data) => noTransfer({
           ...ref, reviewedAttempt: payout.transferAttempt, reviewedRevision: payout.transferRevision, reason: field(data, "reason"),

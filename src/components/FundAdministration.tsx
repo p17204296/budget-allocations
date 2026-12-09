@@ -150,9 +150,9 @@ export function VotingPrivacy({ fundId, canEdit = false }: { fundId: Id<"funds">
         <option value="anonymous">Anonymous</option>
         <option value="named">Show voter names</option>
       </select></label>
-      <p>Anonymous votes show totals only. Named votes show each voter’s name and choice to active fund members after voting closes.</p>
+      <p>Anonymous votes show totals only. For named votes, active members can see who still needs to vote and see individual choices after voting closes.</p>
     </FundForm>}
-    {visibility && !canEdit && <p>New votes {visibility === "anonymous" ? "are anonymous." : "show voter names and choices to active members after voting closes."}</p>}
+    {visibility && !canEdit && <p>New votes {visibility === "anonymous" ? "are anonymous." : "show active members who still needs to vote and show choices after voting closes."}</p>}
     {visibility === undefined && <p role="status">Loading voting privacy…</p>}
   </SectionCard>;
 }

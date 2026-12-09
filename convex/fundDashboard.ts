@@ -171,7 +171,7 @@ export const claim = query({
     const item = claimId && await ctx.db.get("fundClaims", claimId);
     if (!item || item.fundId !== fundId || !item.publicAt || !item.publicSummary) return null;
     const [name, { progress, paidPence }] = await Promise.all([
-      requester(ctx, item, member), readClaimProgress(ctx, item, false),
+      requester(ctx, item, member), readClaimProgress(ctx, item, member, false),
     ]);
     return { id: item._id, summary: item.publicSummary, status: item.status, category: item.details.category, ...name, progress,
       paidPence, day: progress.paidDay };

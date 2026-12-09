@@ -1,6 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { claimRef } from "./claimValidators";
 import { ballotVisibility, decisionLimits, loanPlan, voteStatus } from "./fundDecisionValidators";
@@ -9,13 +10,19 @@ import { getActiveFundMembership, getCurrentFundMember, requireFundAdministrator
 import { constitutionConsent, fundMemberDisplayName, requireConstitutionConsent } from "./lib/constitutionConsent";
 import { evaluateClaim, yesThreshold } from "./lib/fundEligibility";
 import { audit, label, pence } from "./lib/fundLedger";
-import { finishVote, holdVote, reserveVote, voteBlock } from "./lib/fundVoting";
+import { finishVote, holdVote, reserveVote, showsPendingVoterNames, voteBlock } from "./lib/fundVoting";
 import { nextConstitution } from "./lib/publishConstitution";
 import { londonDay } from "./lib/londonCalendar";
 
 const voteRef = { fundId: v.id("funds"), voteId: v.id("fundVotes") };
 const empty = { page: [], continueCursor: "", isDone: true };
 const dayMs = 86_400_000;
+const visibleVoteCounts = { yes: v.optional(v.number()), no: v.optional(v.number()), votesCast: v.number() };
+
+function voteCounts(vote: Doc<"fundVotes">) {
+  const showSplit = !showsPendingVoterNames(vote) || (vote.status !== "open" && vote.status !== "held");
+  return { yes: showSplit ? vote.yes : undefined, no: showSplit ? vote.no : undefined, votesCast: vote.yes + vote.no };
+}
 
 export const settings = query({
   args: { fundId: v.id("funds") }, returns: v.union(v.null(), ballotVisibility),
@@ -126,6 +133,7 @@ export const start = mutation({
       yesRequired: yesThreshold(voters.length, amountPence, data.limits.exception, data.rules),
       yes: 0, no: 0, closesAt, limits: data.limits, exceptionReason: exception, holdReason, loanPence, loanTerms: terms,
       loanPlan: loanPence ? proposedPlan : undefined, ballotVisibility: visibility,
+      showPendingVoterNames: visibility === "named" ? true : undefined,
     });
     await ctx.db.patch("fundClaims", id, { voteId, status: "voting", publicSummary: summary, publicAt: claim.publicAt ?? now, holdReason });
     await audit(ctx, fundId, actor.userId, "voteOpened", voteId);
@@ -224,8 +232,8 @@ export const detail = query({
   args: { fundId: v.id("funds"), id: v.string() },
   returns: v.union(v.null(), v.object({
     claimId: v.id("fundClaims"), voteId: v.id("fundVotes"), summary: v.string(), status: voteStatus,
-    amountPence: v.number(), yes: v.number(), no: v.number(), yesRequired: v.number(), voters: v.number(),
-    visibility: ballotVisibility,
+    amountPence: v.number(), ...visibleVoteCounts, yesRequired: v.number(), voters: v.number(),
+    visibility: ballotVisibility, showPendingVoterNames: v.boolean(),
     closesAt: v.number(), version: v.number(), canVote: v.boolean(), agreementRequired: v.boolean(), ballot: v.union(v.null(), v.boolean()),
     holdReason: v.union(v.null(), v.string()), loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()),
     loanPlan: v.optional(loanPlan),
@@ -247,8 +255,8 @@ export const detail = query({
     const files = assigned ? await Promise.all(vote.voterEvidence.map((file) => ctx.db.get("fundClaimEvidence", file))) : [];
     return {
       claimId: claim._id, voteId: vote._id, summary: claim.publicSummary ?? "Fund claim",
-      status: blocker ? "held" : vote.status, amountPence: vote.amountPence, yes: vote.yes, no: vote.no, yesRequired: vote.yesRequired,
-      visibility: vote.ballotVisibility ?? "anonymous",
+      status: blocker ? "held" : vote.status, amountPence: vote.amountPence, ...voteCounts(vote), yesRequired: vote.yesRequired,
+      visibility: vote.ballotVisibility ?? "anonymous", showPendingVoterNames: showsPendingVoterNames(vote),
       voters: vote.voters.length, closesAt: vote.closesAt, version: vote.limits.version, loanPence: vote.loanPence, loanTerms: vote.loanTerms,
       loanPlan: vote.loanPlan,
       spending: { uncommittedPence: vote.limits.availableCash, minimumReservePence: vote.limits.minimumReserve, exception: vote.limits.exception },
@@ -274,13 +282,13 @@ export const namedBallots = query({
 export const history = query({
   args: { ...claimRef, paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({ id: v.id("fundVotes"), at: v.number(), status: voteStatus, amountPence: v.number(),
-    yes: v.number(), no: v.number(), yesRequired: v.number(), voterCount: v.number(), version: v.number(), visibility: ballotVisibility, reason: v.optional(v.string()) })),
+    ...visibleVoteCounts, yesRequired: v.number(), voterCount: v.number(), version: v.number(), visibility: ballotVisibility, reason: v.optional(v.string()) })),
   handler: async (ctx, { fundId, id, paginationOpts }) => {
     const [member, claim] = await Promise.all([getCurrentFundMember(ctx, fundId), ctx.db.get("fundClaims", id)]);
     if (!member || claim?.fundId !== fundId || !claim.publicSummary) return empty;
     const page = await ctx.db.query("fundVotes").withIndex("by_claim", (q) => q.eq("claimId", id)).order("desc").paginate(paginationOpts);
     return { ...page, page: page.page.map((vote) => ({
-      id: vote._id, at: vote._creationTime, status: vote.status, amountPence: vote.amountPence, yes: vote.yes, no: vote.no,
+      id: vote._id, at: vote._creationTime, status: vote.status, amountPence: vote.amountPence, ...voteCounts(vote),
       yesRequired: vote.yesRequired, voterCount: vote.voters.length, version: vote.limits.version, visibility: vote.ballotVisibility ?? "anonymous", reason: vote.holdReason,
     })) };
   },

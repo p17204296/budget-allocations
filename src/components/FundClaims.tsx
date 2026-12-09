@@ -24,9 +24,9 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof ConvexError && typeof error.data === "string" ? error.data : fallback;
 }
 
-export function FundClaims({ fundId, claimId, onList, onOpen, onReviewRules }: {
+export function FundClaims({ fundId, claimId, onList, onOpen, onReviewRules, onFundSettings }: {
   fundId: Id<"funds">; claimId?: string; onList: () => void;
-  onOpen: (id: Id<"fundClaims">) => void; onReviewRules: () => void;
+  onOpen: (id: Id<"fundClaims">) => void; onReviewRules: () => void; onFundSettings: () => void;
 }) {
   const claim = useQuery(api.fundClaims.read, claimId ? { fundId, id: claimId } : "skip");
   return (
@@ -36,10 +36,10 @@ export function FundClaims({ fundId, claimId, onList, onOpen, onReviewRules }: {
         action={claimId ? <button className="btn-secondary" type="button" onClick={onList}>Back to claims</button>
           : <StartClaimButton fundId={fundId} onOpen={onOpen} />} />
       {!claimId ? <ClaimLists fundId={fundId} onOpen={onOpen} /> : claim === undefined ? <p role="status">Opening claim…</p>
-        : claim === null ? <SharedClaim fundId={fundId} claimId={claimId} />
+        : claim === null ? <SharedClaim fundId={fundId} claimId={claimId} onReviewRules={onReviewRules} onFundSettings={onFundSettings} />
         : <>
           <FundClaimTimeline status={claim.status} progress={claim.progress} owner={claim.owner}
-            helpRequested={claim.status === "draft" && claim.sharedWithTreasurers} />
+            helpRequested={claim.status === "draft" && claim.sharedWithTreasurers} onReviewRules={onReviewRules} onFundSettings={onFundSettings} />
           {(claim.status === "voting" || claim.status === "approved") && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
           <ClaimDetail key={claim.id} fundId={fundId} claim={claim} onReviewRules={onReviewRules} />
           {claim.status !== "voting" && claim.status !== "approved" && <FundDecision key={`decision-${claim.id}`} fundId={fundId} claimId={claimId} claim={claim} />}
@@ -125,7 +125,9 @@ function SharedClaimList({ fundId, stage, onOpen }: ClaimListProps) {
   </ClaimResults>;
 }
 
-function SharedClaim({ fundId, claimId }: { fundId: Id<"funds">; claimId: string }) {
+function SharedClaim({ fundId, claimId, onReviewRules, onFundSettings }: {
+  fundId: Id<"funds">; claimId: string; onReviewRules: () => void; onFundSettings: () => void;
+}) {
   const claim = useQuery(api.fundDashboard.claim, { fundId, id: claimId });
   if (claim === undefined) return <p role="status">Opening claim…</p>;
   if (!claim) return <p>Claim unavailable.</p>;
@@ -134,7 +136,7 @@ function SharedClaim({ fundId, claimId }: { fundId: Id<"funds">; claimId: string
       <ClaimRequester {...claim} />
       {claim.paidPence !== undefined && <p>{money.format(claim.paidPence / 100)} paid</p>}
     </SectionCard>
-    <FundClaimTimeline status={claim.status} progress={claim.progress} owner={claim.owner} />
+    <FundClaimTimeline status={claim.status} progress={claim.progress} owner={claim.owner} onReviewRules={onReviewRules} onFundSettings={onFundSettings} />
     <FundDecision fundId={fundId} claimId={claimId} sharedId={claim.id} />
   </>;
 }
@@ -278,7 +280,7 @@ function ClaimDraft({ claim, fundId, locked }: { claim: Claim; fundId: Id<"funds
   const { details } = initial;
   return (
     <div className="fund-draft-layout">
-    <SectionCard title="Expense details" subtitle="Step 1 of 3">
+    <SectionCard title="Expense details" id="claim-expense" subtitle="Step 1 of 3">
       <SaveForm key={initial.revision} className="fund-form" saveTitle="Claim draft" saveLabel="Save draft" saving={busy} inert={locked || busy}
         onSubmit={(event) => { event.preventDefault(); void saveDetails(event.currentTarget); }}>
         <label>Expense category<select className="form-input" name="category" value={category} onChange={(event) => {
@@ -482,7 +484,7 @@ function ClaimMessages({ fundId, claim, busy, onBusyChange }: { fundId: Id<"fund
 
   if (!action && !results.length) return null;
   return (
-    <SectionCard title={privateDraft ? "Private help" : "Claim messages"} bodyClassName="fund-card-body">
+    <SectionCard title={privateDraft ? "Private help" : "Claim messages"} id="claim-messages" bodyClassName="fund-card-body">
       {action && (
         <form className="fund-form" onSubmit={(event) => {
           event.preventDefault();

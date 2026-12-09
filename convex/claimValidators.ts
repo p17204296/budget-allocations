@@ -23,10 +23,22 @@ export const claimDetails = v.object({
 });
 export const claimStatus = v.union(v.literal("draft"), v.literal("submitted"), v.literal("needsInformation"), v.literal("withdrawn"),
   v.literal("voting"), v.literal("paymentHold"), v.literal("approved"), v.literal("paid"), v.literal("declined"));
+const claimNextAction = v.union(
+  v.literal("submit"), v.literal("reply"), v.literal("review"), v.literal("resolveVote"), v.literal("retryPayment"),
+  v.literal("preparePayment"), v.literal("approveTransfer"), v.literal("recordTransfer"), v.literal("recoverTransfer"), v.literal("checkBank"),
+  v.literal("confirmPayment"), v.literal("confirmPaymentOnHold"), v.literal("resetPayment"), v.literal("assignTreasurer"),
+);
+const claimNextStep = v.union(
+  v.object({ kind: claimNextAction, names: v.array(v.string()), morePeople: v.boolean(), canAct: v.boolean() }),
+  v.object({ kind: v.literal("vote"), names: v.array(v.string()), remaining: v.number(), yesRequired: v.number(),
+    canVote: v.boolean(), reviewRules: v.boolean() }),
+  v.object({ kind: v.literal("finishVote") }),
+);
 export const claimProgress = v.object({
   submittedAt: v.optional(v.number()), sharedAt: v.optional(v.number()), withdrawnAt: v.optional(v.number()),
   voteOnHold: v.boolean(), votePassed: v.boolean(),
   paymentState: v.optional(payoutStatus), paymentReservedAt: v.optional(v.number()), paidDay: v.optional(v.string()),
+  nextStep: v.optional(claimNextStep),
 });
 export const claimEvidenceType = v.union(v.literal("application/pdf"), v.literal("image/jpeg"), v.literal("image/png"));
 export const claimEvidencePurpose = v.optional(v.union(v.literal("voter"), v.literal("transfer")));
@@ -37,6 +49,8 @@ export const claimEvidenceLimit = 5;
 export type ClaimDetails = Infer<typeof claimDetails>;
 export type ClaimStatus = Infer<typeof claimStatus>;
 export type ClaimProgress = Infer<typeof claimProgress>;
+export type ClaimNextStep = Infer<typeof claimNextStep>;
+export type ClaimNextAction = Infer<typeof claimNextAction>;
 export type ClaimEvidenceType = Infer<typeof claimEvidenceType>;
 
 export const claimStage = v.union(v.literal("active"), v.literal("awaitingPayment"), v.literal("approved"), v.literal("closed"), v.literal("all"));

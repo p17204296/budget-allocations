@@ -172,6 +172,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .fund-timeline-date { font-size: 12px; }
 .fund-claim-timeline [data-state="current"] .fund-timeline-content { border-radius: 9px; background: var(--timeline-tint); color: var(--timeline-accent); }
 .fund-timeline-content > p { margin-top: 3px; }
+.fund-timeline-next { display: grid; justify-items: start; gap: 8px; margin-top: 4px; }
+.fund-timeline-next .btn-primary { min-height: 44px; max-width: 100%; text-align: center; text-decoration: none; }
+.fund-claims :is([id^="claim-"], [id="fund-claim-timeline"]) { scroll-margin-top: 84px; }
+.fund-confirm-payment { display: grid; justify-items: start; gap: 10px; }
+.fund-confirm-payment form { width: 100%; }
 .fund-claim-row-amount strong { font-size: clamp(16px, 4vw, 22px); line-height: 1.25; }
 .fund-claim-row button { grid-column: 1 / -1; justify-self: start; }
 .fund-claim-results > button { justify-self: start; }

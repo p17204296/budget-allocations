@@ -211,6 +211,7 @@ const applicationTables = {
     limits: decisionLimits, exceptionReason: v.optional(v.string()), holdReason: v.optional(v.string()),
     ballotVisibility: v.optional(ballotVisibility),
     loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()), loanPlan: v.optional(loanPlan),
+    showPendingVoterNames: v.optional(v.boolean()),
   }).index("by_claim", ["claimId"]).index("by_fund_and_status", ["fundId", "status"])
     .index("by_fund_status_and_close", ["fundId", "status", "closesAt"]),
   fundBallots: defineTable({
