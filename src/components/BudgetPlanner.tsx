@@ -147,7 +147,7 @@ export function BudgetPlanner({ activeTab, onTabChange, isGuest, account, onCrea
         {isGuest ? <div className="guest-demo-banner"><span><Icon name="shield" /></span><div><strong>Your seven-day guest workspace</strong><p>Try every feature with your own figures. This temporary workspace is automatically deleted after seven days.</p></div></div> : null}
         {overLimitLabels.length > 0 ? <div className="guest-demo-banner"><span><Icon name="shield" /></span><div><strong>Older workspace over the record limit</strong><p>You have more than 200 {overLimitLabels.join(", ")}. Delete records you no longer need; hidden records will appear as space becomes available.</p></div></div> : null}
         {activeTab === "overview" && !isGuest && <PageHeader title={dashboardGreeting(account)}
-          description={<DashboardRoles roles={isAdmin ? ["App administrator"] : ["Personal account"]} />} />}
+          description={isAdmin && <DashboardRoles roles={["App administrator"]} />} />}
         {activeTab === "overview" ? (
           <div className="overview-layout">
             <SummaryDashboard totalIncome={totalIncome} totalEssentials={totalEssentials} totalSavings={totalSavings} totalOutgoings={totalOutgoings} netTotal={netTotal} currency={currency} heading={isGuest ? "h1" : "h2"} />

@@ -1,5 +1,5 @@
 import { FloatingSaveProvider, useManualFormPending, useSavePromptVisible } from "./components/FloatingSave";
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useConvexAuth, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -11,7 +11,7 @@ import { BudgetPlanner, type TabId } from "./components/BudgetPlanner";
 import { FeedbackDialog } from "./components/FeedbackDialog";
 import { ConfirmDialog, EmptyState, Icon, PageHeader } from "./components/ui";
 import { WorkspaceChooser, WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
-import { FundInvitation } from "./components/FundInvitation";
+import { FundInvitation, FundInvitationNotice } from "./components/FundInvitation";
 import { CreateFund } from "./components/CreateFund";
 import { FundAdministration, VotingPrivacy } from "./components/FundAdministration";
 import { ConstitutionNotice, MemberConstitution, MemberConstitutionReview, MemberReactivation } from "./components/FundConstitution";
@@ -113,9 +113,13 @@ function AppShell() {
   const recordOpenedWorkspace = useMutation(api.workspaces.recordOpenedWorkspace);
   const [, segment, requestedFundId, ...fundSubpage] = pathname.split("/");
   const isFundPath = segment === "fund";
-  const isInvitePath = isFundPath && requestedFundId === "invite" && !fundSubpage.some(Boolean);
+  const isInvitePath = isFundPath && requestedFundId === "invite" && !fundSubpage.slice(1).some(Boolean);
+  const invitationId = isInvitePath ? fundSubpage[0] || undefined : undefined;
   const isCreatePath = isFundPath && requestedFundId === "new" && !fundSubpage.some(Boolean);
-  const invitation = useFundInviteToken(isInvitePath);
+  const invitation = useFundInviteToken(isInvitePath && !invitationId);
+  const emailInviteToken = invitation.token;
+  const invitationSource = useMemo(() => invitationId ? { invitationId }
+    : emailInviteToken != null ? { token: emailInviteToken } : emailInviteToken, [invitationId, emailInviteToken]);
   const [subpage, resourcePart, ...rest] = fundSubpage;
   const fundResource = (subpage === "constitution" || subpage === "claims" || subpage === "reports") && resourcePart && !rest.some(Boolean) ? resourcePart : undefined;
   const fundPage = fundSubpage.slice(1).some(Boolean) && !fundResource ? "unavailable" : subpage ?? "";
@@ -250,6 +254,12 @@ function AppShell() {
         {isAuthenticated && <FeedbackDialog open={isFeedbackOpen} page={currentFundId ? "fund" : activeTab} onClose={() => setIsFeedbackOpen(false)} />}
       </header>
       <main className="app-main" tabIndex={-1} ref={main}>
+        {regular && (showingBudget || currentFundId || choosing) && <FundInvitationNotice key={accountId}
+          onReview={(id) => void navigateWorkspace(() => {
+            focusDestination.current = true;
+            openPath(`/fund/invite/${id}`);
+            window.scrollTo({ top: 0, behavior: "instant" });
+          })} />}
         {(showingBudget || currentFundId) && funds.map((fund) => (
           fundPage === "review" && currentFundId === fund.fundId ? null :
             <ConstitutionNotice key={fund.fundId} fundId={fund.fundId} fundName={fund.name}
@@ -263,10 +273,10 @@ function AppShell() {
             <span className="loading-mark"><Icon name="overview" /></span>
             <p>Opening your workspace…</p>
           </div>
-        ) : !isAuthenticated && !(isInvitePath && invitation.token === null) ? (
+        ) : !isAuthenticated && !(isInvitePath && invitationSource === null) ? (
           <SignInPage fundLink={isFundPath} invitation={isInvitePath} />
         ) : isInvitePath ? (
-          <FundInvitation key={invitation.token ?? ""} token={invitation.token} regular={regular}
+          <FundInvitation key={invitationId ?? invitation.token ?? ""} source={invitationSource} regular={regular}
             onBudget={() => chooseWorkspace(budgetWorkspace)}
             onFund={(fundId) => chooseWorkspace({ kind: "fund", fundId })} />
         ) : isCreatePath ? (
@@ -287,7 +297,7 @@ function AppShell() {
         ) : showingBudget ? (
           <div className={`app-container${activeTab === "whatif" ? " planning-container" : ""}`}>
             <BudgetPlanner activeTab={activeTab} onTabChange={(tab) => {
-              if (tab !== activeTab) void navigate(() => setActiveTab(tab));
+              if (tab !== activeTab) void navigateWorkspace(() => setActiveTab(tab));
             }} isGuest={loggedInUser?.isAnonymous === true} account={loggedInUser ?? undefined} onCreateFund={regular ? () => void navigateWorkspace(() => {
               focusDestination.current = true;
               openPath("/fund/new");

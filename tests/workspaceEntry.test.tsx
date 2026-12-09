@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App";
 
 const { account, recordOpenedWorkspace, saveDraft, sendMessage } = vi.hoisted(() => ({
-  account: { id: "test-member" },
+  account: { id: "test-member", invitee: false },
   recordOpenedWorkspace: vi.fn(),
   saveDraft: vi.fn(),
   sendMessage: vi.fn(),
@@ -17,7 +17,8 @@ vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useAction: () => vi.fn(),
   usePaginatedQuery: (ref: FunctionReference<"query">) => ({
-    results: getFunctionName(ref) === "workspaces:listFunds" ? [fund] : [],
+    results: getFunctionName(ref) === "workspaces:listFunds" && !account.invitee ? [fund]
+      : getFunctionName(ref) === "fundInvitations:pending" && account.invitee ? [{ id: "pending-invite" }] : [],
     status: "Exhausted",
     loadMore: () => undefined,
   }),
@@ -27,6 +28,7 @@ vi.mock("convex/react", () => ({
       case "auth:loggedInUser": return { _id: account.id, isAnonymous: false };
       case "workspaces:getOpeningSettings": return { openingWorkspace: null, lastWorkspace: null };
       case "workspaces:getFundHome": return fund;
+      case "fundInvitations:status": return { kind: "eligible", hasCode: false };
       case "fundClaims:read": return {
         id: "test-claim", owner: true, status: "needsInformation", revision: 1, evidence: [],
         details: { category: "repairs", description: "Original expense" }, evidenceMaxMb: 4,
@@ -50,11 +52,29 @@ vi.mock("../src/components/FeedbackDialog", () => ({ FeedbackDialog: () => null 
 
 beforeEach(() => {
   account.id = "test-member";
+  account.invitee = false;
   recordOpenedWorkspace.mockReset().mockResolvedValue(null);
   saveDraft.mockReset().mockResolvedValue(null);
   sendMessage.mockReset().mockResolvedValue(null);
   vi.stubGlobal("React", React);
+  vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+});
+
+it("shows a pending invitation on the personal dashboard and opens the email verification route", async () => {
+  account.invitee = true;
+  window.history.replaceState(null, "", "/budget");
+  render(<App />);
+
+  expect(screen.getByRole("heading", { name: "Personal budget" })).toBeDefined();
+  const invitation = screen.getByRole("link", { name: "Review invitation" });
+  expect(invitation.getAttribute("href")).toBe("/fund/invite/pending-invite");
+  fireEvent.click(invitation);
+
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Family fund invitation" })).toBeDefined());
+  expect(window.location.pathname).toBe("/fund/invite/pending-invite");
+  expect(screen.getByRole("button", { name: "Email me a code" })).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Decline invitation" })).toBeNull();
 });
 
 afterEach(() => {

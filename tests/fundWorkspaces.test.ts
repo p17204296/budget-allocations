@@ -42,6 +42,23 @@ async function setup() {
 }
 
 describe("fund workspace access", () => {
+  it("lets account holders manage only their own display name", async () => {
+    const { t, member, personal, guest, fundId } = await setup();
+    expect(await member.query(api.auth.loggedInUser, {})).not.toHaveProperty("name");
+    for (const account of [t, guest]) {
+      await expect(account.mutation(api.settings.updateName, { name: "Other user" })).rejects.toThrow(/sign in/i);
+    }
+    await expect(member.mutation(api.settings.updateName, { name: "A\nB" })).rejects.toThrow(/one line/);
+    await expect(member.mutation(api.settings.updateName, { name: "A".repeat(81) })).rejects.toThrow(/80 characters/);
+    expect(await member.mutation(api.settings.updateName, { name: "  Maya Demo  " })).toBe("Maya Demo");
+    expect(await member.query(api.auth.loggedInUser, {})).toMatchObject({ name: "Maya Demo" });
+    expect(await personal.query(api.auth.loggedInUser, {})).not.toHaveProperty("name");
+    expect((await member.query(api.fundMembership.directory, { fundId, paginationOpts })).page)
+      .toContainEqual(expect.objectContaining({ name: "Maya Demo", isCurrentUser: true }));
+    expect(await member.mutation(api.settings.updateName, { name: "" })).toBe("");
+    expect(await member.query(api.auth.loggedInUser, {})).not.toHaveProperty("name");
+  });
+
   it("lists and returns only the current regular account's active funds", async () => {
     const { t, member, personal, guest, treasurer, administrator, fundId, otherFundId } = await setup();
     for (const account of [t, guest, personal]) {

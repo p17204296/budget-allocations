@@ -2,6 +2,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
+import type { InviteSource } from "../convex/lib/fundInviteAccess";
 import { digestSecret } from "../convex/lib/fundInviteSecrets";
 import schema from "../convex/schema";
 
@@ -18,6 +19,7 @@ beforeEach(() => {
   vi.stubEnv("RESEND_API_KEY", "test");
   vi.stubEnv("AUTH_EMAIL_FROM", "Test <sender@example.test>");
   vi.stubEnv("APP_URL", "https://budget.example.test");
+  vi.stubEnv("FUND_EMAIL_TEST_RECIPIENTS", "invitee@example.test");
   mail.send.mockReset().mockResolvedValue({ error: null });
 });
 
@@ -47,8 +49,8 @@ async function setup() {
     if (!token) throw new Error("Expected an invitation link in the test email");
     return token;
   }
-  async function requestCode(token: string) {
-    await invitee.action(api.fundInviteEmail.requestCode, { token });
+  async function requestCode(source: string | InviteSource) {
+    await invitee.action(api.fundInviteEmail.requestCode, typeof source === "string" ? { token: source } : source);
     const code = mail.send.mock.lastCall?.[0].text.match(/\b\d{8}\b/)?.[0];
     if (!code) throw new Error("Expected a verification code in the test email");
     return code;
@@ -79,7 +81,7 @@ describe("fund invitations", () => {
     await expect(other.action(api.fundInviteEmail.requestCode, { token })).rejects.toThrow(/unavailable/);
     const code = await requestCode(token);
     expect(await invitee.mutation(api.fundInvitations.verifyCode, { token, code })).toBe("verified");
-    expect(await invitee.query(api.fundInvitations.status, { token })).toEqual({ kind: "verified" });
+    expect(await invitee.query(api.fundInvitations.status, { token })).toEqual({ kind: "verified", fundName: "Test Fund" });
     expect(await invitee.query(api.workspaces.getFundHome, { fundId })).toBeNull();
     expect((await invitee.query(api.workspaces.listFunds, { paginationOpts })).page).toEqual([]);
     expect((await admin.query(api.fundInvitations.list, { fundId, paginationOpts })).page[0]).toMatchObject({ delivery: "sent" });
@@ -97,7 +99,55 @@ describe("fund invitations", () => {
     expect(await invitee.mutation(api.fundInvitations.verifyCode, { token, code: second })).toBe("invalidCode");
     expect(await duplicate.query(api.fundInvitations.status, { token })).toEqual({ kind: "eligible", hasCode: false });
     await expect(duplicate.action(api.fundInviteEmail.requestCode, { token })).rejects.toThrow(/unavailable/);
-    expect(await invitee.query(api.fundInvitations.status, { token })).toEqual({ kind: "verified" });
+    expect(await invitee.query(api.fundInvitations.status, { token })).toEqual({ kind: "verified", fundName: "Test Fund" });
+  });
+
+  it("discovers invitations by account and verifies email before granting access or accepting", async () => {
+    const { t, invitee, duplicate, admin, other, guest, fundId, send, requestCode, inviteId, bootstrap } = await setup();
+    const token = await send();
+    const invitationId = await inviteId(token);
+    const invite = { invitationId };
+    const source = { kind: "invitation", invitationId } as const;
+    const versionId = await t.mutation(internal.fundConstitution.publish, {
+      fundId, publishedBy: bootstrap.userId, summary: "Test Fund rules", text: "Synthetic rules for the invitation.",
+      effectiveAt: Date.now(), approvalReference: "Test family approval",
+    });
+    expect((await invitee.query(api.fundInvitations.pending, { paginationOpts })).page).toEqual([{ id: invitationId }]);
+    for (const reader of [t, admin, other, guest]) {
+      expect((await reader.query(api.fundInvitations.pending, { paginationOpts })).page).toEqual([]);
+      expect(await reader.query(api.fundInvitations.status, invite)).toEqual({ kind: "unavailable" });
+      expect(await reader.mutation(api.fundInvitations.decline, invite)).toBe("unavailable");
+    }
+    expect(await invitee.query(api.fundInvitations.status, invite)).toEqual({ kind: "eligible", hasCode: false });
+    expect(await invitee.query(api.fundConstitution.current, { source })).toBeNull();
+    const accept = { invitationId, versionId, fullName: "Test Invitee", agreed: true };
+    expect(await invitee.mutation(api.fundConstitution.accept, accept)).toEqual({ kind: "verifyAgain" });
+    const code = await requestCode(invite);
+    expect(await duplicate.mutation(api.fundInvitations.verifyCode, { ...invite, code })).toBe("invalidCode");
+    expect(await invitee.mutation(api.fundInvitations.verifyCode, { ...invite, code })).toBe("verified");
+    expect(await invitee.query(api.fundInvitations.status, invite)).toEqual({ kind: "verified", fundName: "Test Fund" });
+    expect(await invitee.query(api.fundConstitution.current, { source })).toMatchObject({ document: { id: versionId } });
+    expect(await invitee.mutation(api.fundConstitution.accept, accept)).toMatchObject({ kind: "joined", fundId });
+    expect((await invitee.query(api.fundInvitations.pending, { paginationOpts })).page).toEqual([]);
+    expect(await invitee.query(api.workspaces.getFundHome, { fundId })).toMatchObject({ fundId });
+  });
+
+  it("declines a verified invitation, removes it from the inbox and allows a fresh invitation", async () => {
+    const { invitee, duplicate, admin, fundId, send, requestCode, inviteId } = await setup();
+    const token = await send();
+    const invitationId = await inviteId(token);
+    const invite = { invitationId };
+    expect(await invitee.mutation(api.fundInvitations.decline, invite)).toBe("verifyAgain");
+    const code = await requestCode(invite);
+    expect(await invitee.mutation(api.fundInvitations.verifyCode, { token, code })).toBe("verified");
+    expect(await duplicate.mutation(api.fundInvitations.decline, invite)).toBe("verifyAgain");
+    expect(await invitee.mutation(api.fundInvitations.decline, invite)).toBe("declined");
+    expect(await invitee.query(api.fundInvitations.status, { token })).toEqual({ kind: "unavailable" });
+    expect((await invitee.query(api.fundInvitations.pending, { paginationOpts })).page).toEqual([]);
+    expect((await admin.query(api.fundInvitations.list, { fundId, paginationOpts })).page[0]).toMatchObject({ declined: true, used: false });
+    expect(await invitee.query(api.workspaces.getFundHome, { fundId })).toBeNull();
+    const next = await send();
+    expect((await invitee.query(api.fundInvitations.pending, { paginationOpts })).page).toEqual([{ id: await inviteId(next) }]);
   });
 
   it("limits code sends and failures, including across replacements", async () => {

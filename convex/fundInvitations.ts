@@ -1,10 +1,10 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
-import { inviteDelivery, paginated } from "./fundValidators";
-import { getFundAdministrator, requireFundAdministrator } from "./lib/fundAccess";
-import { inviteAccess, inviteVerification, isInviteOpen } from "./lib/fundInviteAccess";
-import { inviteCodeDigest, inviteTokenDigest, normalizeEmail } from "./lib/fundInviteSecrets";
+import { inviteDelivery, inviteLookupValidator, inviteSourceArgs, paginated } from "./fundValidators";
+import { getFundAdministrator, getRegularUser, requireFundAdministrator } from "./lib/fundAccess";
+import { checkInviteAccess, inviteAccess, inviteLookup, inviteVerification, isInviteOpen } from "./lib/fundInviteAccess";
+import { inviteCodeDigest, normalizeEmail } from "./lib/fundInviteSecrets";
 
 const minute = 60_000;
 const invitationLifetime = 7 * 24 * 60 * minute;
@@ -13,6 +13,7 @@ const verificationLifetime = 30 * minute;
 const rateWindow = 60 * minute;
 const maxCodeRequests = 5;
 const maxCodeAttempts = 5;
+const emptyPage = { page: [], isDone: true, continueCursor: "" };
 
 export async function recordCodeRequest(ctx: MutationCtx, email: string, now: number) {
   const limit = await ctx.db.query("fundInviteCodeLimits").withIndex("by_email", (q) => q.eq("email", email)).unique();
@@ -27,26 +28,59 @@ export async function recordCodeRequest(ctx: MutationCtx, email: string, now: nu
 }
 
 export const status = query({
-  args: { token: v.string() },
+  args: inviteSourceArgs,
   returns: v.union(
     v.object({ kind: v.literal("unavailable") }),
     v.object({ kind: v.literal("wrongAccount") }),
     v.object({ kind: v.literal("member"), fundId: v.id("funds") }),
     v.object({ kind: v.literal("eligible"), hasCode: v.boolean() }),
-    v.object({ kind: v.literal("verified") }),
+    v.object({ kind: v.literal("verified"), fundName: v.string() }),
   ),
-  handler: async (ctx, { token }) => {
-    const digest = inviteTokenDigest(token);
-    if (!digest) return { kind: "unavailable" } as const;
+  handler: async (ctx, source) => {
+    const lookup = inviteLookup(source);
+    if (!lookup) return { kind: "unavailable" } as const;
     const now = Date.now();
-    const access = await inviteAccess(ctx, digest, now);
+    const access = await inviteAccess(ctx, lookup, now);
     if (access.kind !== "eligible") return access;
-    const { invite, userId } = access;
-    if (inviteVerification(invite, userId, now)) return { kind: "verified" } as const;
+    const { invite, fund, userId } = access;
+    if (inviteVerification(invite, userId, now)) return { kind: "verified", fundName: fund.name } as const;
     return {
       kind: "eligible",
-      hasCode: invite.challenge?.userId === userId && invite.challenge.expiresAt > now && invite.challenge.attempts < maxCodeAttempts,
+      hasCode: invite.challenge?.userId === userId && (Boolean(invite.challenge.salt) || Boolean(source.token)) &&
+        invite.challenge.expiresAt > now && invite.challenge.attempts < maxCodeAttempts,
     } as const;
+  },
+});
+
+export const pending = query({
+  args: { paginationOpts: paginationOptsValidator, refreshKey: v.optional(v.number()) },
+  returns: paginated(v.object({ id: v.id("fundInvites") })),
+  handler: async (ctx, { paginationOpts }) => {
+    const user = await getRegularUser(ctx);
+    if (!user?.email) return emptyPage;
+    const email = normalizeEmail(user.email);
+    const now = Date.now();
+    const result = await ctx.db.query("fundInvites").withIndex("by_recipient_and_response", (q) =>
+      q.eq("email", email).eq("delivery", "sent").eq("revokedAt", undefined).eq("consumedAt", undefined).eq("declinedAt", undefined))
+      .order("desc").paginate({ ...paginationOpts, maximumRowsRead: 16 });
+    const page = await Promise.all(result.page.map(async (invite) =>
+      (await checkInviteAccess(ctx, invite, user, now)).kind === "eligible" ? { id: invite._id } : null));
+    return { ...result, isDone: result.isDone || result.page.some((invite) => invite.expiresAt <= now), page: page.filter((invite) => invite !== null) };
+  },
+});
+
+export const decline = mutation({
+  args: inviteSourceArgs,
+  returns: v.union(v.literal("declined"), v.literal("verifyAgain"), v.literal("unavailable")),
+  handler: async (ctx, source) => {
+    const lookup = inviteLookup(source);
+    if (!lookup) return "unavailable";
+    const now = Date.now();
+    const access = await inviteAccess(ctx, lookup, now);
+    if (access.kind !== "eligible") return "unavailable";
+    if (!inviteVerification(access.invite, access.userId, now)) return "verifyAgain";
+    await ctx.db.patch("fundInvites", access.invite._id, { declinedAt: now, challenge: undefined, verification: undefined });
+    return "declined";
   },
 });
 
@@ -54,7 +88,7 @@ export const list = query({
   args: { fundId: v.id("funds"), paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({
     id: v.id("fundInvites"), email: v.string(), expiresAt: v.number(), delivery: inviteDelivery,
-    revoked: v.boolean(), used: v.boolean(),
+    revoked: v.boolean(), used: v.boolean(), declined: v.boolean(),
   })),
   handler: async (ctx, { fundId, paginationOpts }) => {
     if (!await getFundAdministrator(ctx, fundId)) return { page: [], isDone: true, continueCursor: "" };
@@ -65,6 +99,7 @@ export const list = query({
       page: result.page.map((invite) => ({
         id: invite._id, email: invite.email, expiresAt: invite.expiresAt, delivery: invite.delivery,
         revoked: invite.revokedAt !== undefined, used: invite.consumedAt !== undefined,
+        declined: invite.declinedAt !== undefined,
       })),
     };
   },
@@ -81,7 +116,7 @@ export const createForDelivery = internalMutation({
     const now = Date.now();
     const replaced = "replace" in recipient ? await ctx.db.get("fundInvites", recipient.replace) : null;
     if ("replace" in recipient && (!replaced || replaced.fundId !== fundId ||
-      replaced.revokedAt !== undefined || replaced.consumedAt !== undefined)) {
+      replaced.revokedAt !== undefined || replaced.consumedAt !== undefined || replaced.declinedAt !== undefined)) {
       throw new ConvexError("This invitation cannot be replaced.");
     }
     const email = "email" in recipient ? normalizeEmail(recipient.email) : replaced?.email;
@@ -131,7 +166,7 @@ export const revoke = mutation({
   handler: async (ctx, { fundId, id }) => {
     const admin = await requireFundAdministrator(ctx, fundId);
     const invite = await ctx.db.get("fundInvites", id);
-    if (!invite || invite.fundId !== fundId || invite.consumedAt !== undefined) throw new ConvexError("Invitation unavailable.");
+    if (!invite || invite.fundId !== fundId || invite.consumedAt !== undefined || invite.declinedAt !== undefined) throw new ConvexError("Invitation unavailable.");
     if (invite.revokedAt === undefined) await ctx.db.patch("fundInvites", id, {
       revokedAt: Date.now(), revokedBy: admin.userId, challenge: undefined, verification: undefined,
     });
@@ -140,16 +175,16 @@ export const revoke = mutation({
 });
 
 export const prepareCode = internalMutation({
-  args: { tokenDigest: v.string(), codeDigest: v.string() },
+  args: { lookup: inviteLookupValidator, codeDigest: v.string(), salt: v.string() },
   returns: v.union(v.literal("unavailable"), v.literal("limited"), v.literal("ready")),
-  handler: async (ctx, { tokenDigest, codeDigest }) => {
+  handler: async (ctx, { lookup, codeDigest, salt }) => {
     const now = Date.now();
-    const access = await inviteAccess(ctx, tokenDigest, now);
+    const access = await inviteAccess(ctx, lookup, now);
     if (access.kind !== "eligible" || (access.invite.verification && access.invite.verification.expiresAt > now)) return "unavailable";
     const { invite, userId } = access;
     if (!await recordCodeRequest(ctx, invite.email, now)) return "limited";
     await ctx.db.patch("fundInvites", invite._id, {
-      challenge: { userId, digest: codeDigest, expiresAt: Math.min(invite.expiresAt, now + codeLifetime), attempts: 0 },
+      challenge: { userId, digest: codeDigest, salt, expiresAt: Math.min(invite.expiresAt, now + codeLifetime), attempts: 0 },
       verification: undefined,
     });
     return "ready";
@@ -157,11 +192,11 @@ export const prepareCode = internalMutation({
 });
 
 export const codeRecipient = internalQuery({
-  args: { tokenDigest: v.string(), codeDigest: v.string() },
+  args: { lookup: inviteLookupValidator, codeDigest: v.string() },
   returns: v.union(v.null(), v.string()),
-  handler: async (ctx, { tokenDigest, codeDigest }) => {
+  handler: async (ctx, { lookup, codeDigest }) => {
     const now = Date.now();
-    const access = await inviteAccess(ctx, tokenDigest, now);
+    const access = await inviteAccess(ctx, lookup, now);
     if (access.kind !== "eligible") return null;
     const { invite, userId } = access;
     const challenge = invite.challenge;
@@ -170,18 +205,20 @@ export const codeRecipient = internalQuery({
 });
 
 export const verifyCode = mutation({
-  args: { token: v.string(), code: v.string() },
+  args: { ...inviteSourceArgs, code: v.string() },
   returns: v.union(v.literal("verified"), v.literal("invalidCode"), v.literal("unavailable")),
-  handler: async (ctx, { token, code }) => {
-    const digest = inviteTokenDigest(token);
-    if (!digest) return "unavailable";
+  handler: async (ctx, { code, ...source }) => {
+    const lookup = inviteLookup(source);
+    if (!lookup) return "unavailable";
     const now = Date.now();
-    const access = await inviteAccess(ctx, digest, now);
+    const access = await inviteAccess(ctx, lookup, now);
     if (access.kind !== "eligible") return "unavailable";
     const { invite, userId } = access;
     const challenge = invite.challenge;
     if (!challenge || challenge.userId !== userId || challenge.expiresAt <= now || challenge.attempts >= maxCodeAttempts) return "invalidCode";
-    if (!/^\d{8}$/.test(code) || inviteCodeDigest(token, code) !== challenge.digest) {
+    const salt = challenge.salt ?? source.token;
+    if (!salt) return "invalidCode";
+    if (!/^\d{8}$/.test(code) || inviteCodeDigest(salt, code) !== challenge.digest) {
       await ctx.db.patch("fundInvites", invite._id, { challenge: { ...challenge, attempts: challenge.attempts + 1 } });
       return "invalidCode";
     }

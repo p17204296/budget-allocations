@@ -1,34 +1,74 @@
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import type { InviteSource } from "../../convex/lib/fundInviteAccess";
 import { SignOutButton } from "../SignOutButton";
 import { ConstitutionReview } from "./FundConstitution";
+import { ConfirmDialog } from "./ui";
 
-export function FundInvitation({ token, regular, onBudget, onFund }: {
-  token: string | null | undefined;
+export function FundInvitationNotice({ onReview }: { onReview: (invitationId: Id<"fundInvites">) => void }) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const { results, status, loadMore } = usePaginatedQuery(api.fundInvitations.pending, { refreshKey }, { initialNumItems: 8 });
+  useEffect(() => {
+    const timer = window.setInterval(() => setRefreshKey((key) => key + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!results.length && status === "CanLoadMore") loadMore(8);
+  }, [loadMore, results.length, status]);
+  if (!results.length) return null;
+
+  return <aside className="constitution-reminder" aria-label="Pending family fund invitations">
+    <div>
+      <strong>{results.length === 1 ? "You have a family fund invitation" : "You have family fund invitations"}</strong>
+      <p>Review your invitation and verify your email to accept or decline.</p>
+    </div>
+    <div className="fund-admin-actions">
+      {results.map(({ id }) => <a key={id} className="btn-secondary" href={`/fund/invite/${id}`} onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onReview(id);
+      }}>Review invitation</a>)}
+      {status === "CanLoadMore" && <button className="btn-secondary" type="button" onClick={() => loadMore(8)}>More invitations</button>}
+    </div>
+  </aside>;
+}
+
+export function FundInvitation({ source, regular, onBudget, onFund }: {
+  source: InviteSource | null | undefined;
   regular: boolean;
   onBudget: () => void;
   onFund: (fundId: Id<"funds">) => void;
 }) {
-  const status = useQuery(api.fundInvitations.status, regular && token ? { token } : "skip");
+  const status = useQuery(api.fundInvitations.status, regular && source ? source : "skip");
   const request = useAction(api.fundInviteEmail.requestCode);
   const verify = useMutation(api.fundInvitations.verifyCode);
+  const decline = useMutation(api.fundInvitations.decline);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [verifyAgain, setVerifyAgain] = useState(false);
   const [code, setCode] = useState("");
+  const [confirmDecline, setConfirmDecline] = useState(false);
   const hasCode = status?.kind === "eligible" && status.hasCode;
 
-  async function sendCode(invite: string) {
+  function requestVerificationAgain() {
+    setCode("");
+    setMessage("");
+    setError("");
+    setVerifyAgain(true);
+  }
+
+  async function sendCode(invite: InviteSource) {
     setBusy(true);
     setMessage("");
     setError("");
     try {
-      await request({ token: invite });
+      await request(invite);
       setMessage("Check your email for the verification code.");
     } catch (err) {
       setError(err instanceof ConvexError && typeof err.data === "string" ? err.data : "Couldn’t send a code. Try again shortly.");
@@ -40,9 +80,9 @@ export function FundInvitation({ token, regular, onBudget, onFund }: {
   return (
     <section className="workspace-entry fund-invitation" aria-labelledby="invitation-heading">
       <h1 id="invitation-heading">Family fund invitation</h1>
-      {token === undefined || (regular && token && status === undefined) ? (
+      {source === undefined || (regular && source && status === undefined) ? (
         <p role="status">Checking your invitation…</p>
-      ) : !token || unavailable || status?.kind === "unavailable" ? (
+      ) : !source || unavailable || status?.kind === "unavailable" ? (
         <>
           <p>This invitation is unavailable. Contact your fund administrator for help.</p>
           <button type="button" className="btn-secondary" onClick={onBudget}>Open Budget Allocations</button>
@@ -58,8 +98,15 @@ export function FundInvitation({ token, regular, onBudget, onFund }: {
           <button type="button" className="btn-primary" onClick={() => onFund(status.fundId)}>Open the fund</button>
         </>
       ) : status?.kind === "verified" && !verifyAgain ? (
-        <ConstitutionReview token={token} onFund={onFund} onUnavailable={() => setUnavailable(true)}
-          onVerifyAgain={() => { setCode(""); setMessage(""); setError(""); setVerifyAgain(true); }} />
+        <>
+          <p>You’ve been invited to join <strong>{status.fundName}</strong>.</p>
+          <div className="fund-admin-actions">
+            <button type="button" className="btn-secondary" onClick={() => setConfirmDecline(true)}>Decline invitation</button>
+            <button type="button" className="btn-secondary" onClick={onBudget}>Decide later</button>
+          </div>
+          <ConstitutionReview invitationSource={source} onFund={onFund} onUnavailable={() => setUnavailable(true)}
+            onVerifyAgain={requestVerificationAgain} />
+        </>
       ) : status?.kind === "eligible" || verifyAgain ? (
         <div className="fund-form">
           <p>{verifyAgain ? "Request a new code to verify your email again." : "Verify your email to continue."}</p>
@@ -69,7 +116,7 @@ export function FundInvitation({ token, regular, onBudget, onFund }: {
               setBusy(true);
               setError("");
               setMessage("");
-              void verify({ token, code }).then((result) => {
+              void verify({ ...source, code }).then((result) => {
                 if (result === "unavailable") setUnavailable(true);
                 if (result === "invalidCode") setError("That code is incorrect or expired. Try again or request a new code.");
                 if (result === "verified") setVerifyAgain(false);
@@ -81,13 +128,27 @@ export function FundInvitation({ token, regular, onBudget, onFund }: {
               <button type="submit" className="btn-primary" disabled={busy}>Verify email</button>
             </form>
           )}
-          <button type="button" className="btn-secondary" disabled={busy} onClick={() => void sendCode(token)}>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={() => void sendCode(source)}>
             {hasCode ? "Request another code" : "Email me a code"}
           </button>
           {message && <p role="status">{message}</p>}
           {error && <p role="alert">{error}</p>}
+          <button type="button" className="btn-secondary" onClick={onBudget}>Back to Budget Allocations</button>
         </div>
       ) : null}
+      <ConfirmDialog open={confirmDecline} title="Decline this invitation?"
+        description="The invitation will close. A fund administrator can send you a new one if you change your mind."
+        confirmLabel="Decline invitation" onCancel={() => setConfirmDecline(false)} onConfirm={async () => {
+          if (!source) return;
+          const result = await decline(source);
+          setConfirmDecline(false);
+          if (result === "verifyAgain") requestVerificationAgain();
+          else if (result === "unavailable") setUnavailable(true);
+          else {
+            toast.success("Invitation declined.");
+            onBudget();
+          }
+        }} />
     </section>
   );
 }

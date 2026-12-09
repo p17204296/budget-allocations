@@ -12,6 +12,7 @@ export const constitutionDocument = v.object({
 
 export const constitutionSource = v.union(
   v.object({ kind: v.literal("invitation"), token: v.string() }),
+  v.object({ kind: v.literal("invitation"), invitationId: v.string() }),
   v.object({ kind: v.literal("member"), fundId: v.id("funds") }),
   v.object({ kind: v.literal("reactivation"), fundId: v.id("funds") }),
 );

@@ -3,6 +3,7 @@ import { useFloatingSave } from "./FloatingSave";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { useAuthActions } from "@convex-dev/auth/react";
+import { ConvexError } from "convex/values";
 import { toast } from "sonner";
 import { api } from "../../convex/_generated/api";
 import { CURRENCIES } from "../lib/currency";
@@ -10,6 +11,38 @@ import { Card, Icon, PageHeader } from "./ui";
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
+}
+
+function DisplayNameCard({ name }: { name: string }) {
+  const updateName = useMutation(api.settings.updateName);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState({ name, revision: 0 });
+  const [error, setError] = useState("");
+  return <Card className="settings-card">
+    <div className="settings-intro"><span><Icon name="people" /></span><div>
+      <h2>Display name</h2>
+      <p>Used in your greeting and shown to members of any family fund you join.</p>
+    </div></div>
+    <SaveForm key={saved.revision} saveTitle="Display name" saveLabel="Save display name" saving={saving}
+      inert={saving} className="settings-body settings-form" onSubmit={(event) => {
+        event.preventDefault();
+        const value = new FormData(event.currentTarget).get("name");
+        if (saving || typeof value !== "string") return;
+        setSaving(true);
+        setError("");
+        void updateName({ name: value }).then((next) => {
+          setSaved((current) => ({ name: next, revision: current.revision + 1 }));
+          toast.success("Display name saved.");
+        }).catch((reason: unknown) => {
+          setError(reason instanceof ConvexError && typeof reason.data === "string" ? reason.data : "Couldn’t save your display name.");
+        }).finally(() => setSaving(false));
+      }}>
+      <label><span>Your display name</span><input name="name" className="form-input" autoComplete="nickname"
+        maxLength={80} defaultValue={saved.name} /></label>
+      <button type="submit" className="btn-primary" disabled={saving}>{saving ? "Saving…" : "Save display name"}</button>
+      {error && <p role="alert">{error}</p>}
+    </SaveForm>
+  </Card>;
 }
 
 export function SettingsPage({ isGuest, onCreateFund }: { isGuest: boolean; onCreateFund?: () => void }) {
@@ -59,6 +92,7 @@ export function SettingsPage({ isGuest, onCreateFund }: { isGuest: boolean; onCr
   return (
     <div className="page-stack settings-page">
       <PageHeader eyebrow="Make it yours" title="Settings" description="Choose how your budget is displayed and keep your account details up to date." />
+      {!isGuest && user && <DisplayNameCard key={user._id} name={user.name ?? ""} />}
       {onCreateFund && <Card className="settings-card">
         <div className="settings-intro"><span><Icon name="people" /></span><div><h2>Family Support Fund</h2><p>Set up a separate workspace for your family’s shared savings.</p></div></div>
         <div className="settings-body"><button type="button" className="btn-primary" onClick={onCreateFund}>Set up a family fund</button></div>

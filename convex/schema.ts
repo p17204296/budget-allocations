@@ -117,15 +117,17 @@ const applicationTables = {
     replaces: v.optional(v.id("fundInvites")),
     consumedAt: v.optional(v.number()),
     consumedBy: v.optional(v.id("users")),
+    declinedAt: v.optional(v.number()),
     delivery: inviteDelivery,
     challenge: v.optional(v.object({
-      userId: v.id("users"), digest: v.string(), expiresAt: v.number(), attempts: v.number(),
+      userId: v.id("users"), digest: v.string(), salt: v.optional(v.string()), expiresAt: v.number(), attempts: v.number(),
     })),
     verification: v.optional(v.object({
       userId: v.id("users"), expiresAt: v.number(),
     })),
   }).index("by_token_digest", ["tokenDigest"])
     .index("by_fund", ["fundId"])
+    .index("by_recipient_and_response", ["email", "delivery", "revokedAt", "consumedAt", "declinedAt", "expiresAt"])
     .index("by_fund_and_email", ["fundId", "email"]),
   fundInviteCodeLimits: defineTable({
     email: v.string(),

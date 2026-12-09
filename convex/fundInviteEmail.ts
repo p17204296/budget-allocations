@@ -3,8 +3,10 @@ import { ConvexError, v } from "convex/values";
 import { Resend } from "resend";
 import { internal } from "./_generated/api";
 import { action } from "./_generated/server";
-import { digestSecret, inviteCodeDigest, inviteTokenDigest, newInviteToken } from "./lib/fundInviteSecrets";
+import { digestSecret, inviteCodeDigest, newInviteToken } from "./lib/fundInviteSecrets";
 import { mailRecipientAllowed } from "./lib/fundMailRouting";
+import { inviteSourceArgs } from "./fundValidators";
+import { inviteLookup } from "./lib/fundInviteAccess";
 
 function getSender() {
   const key = process.env.RESEND_API_KEY;
@@ -47,18 +49,19 @@ export const send = action({
 });
 
 export const requestCode = action({
-  args: { token: v.string() },
+  args: inviteSourceArgs,
   returns: v.null(),
-  handler: async (ctx, { token }) => {
+  handler: async (ctx, source) => {
     const { client, from } = getSender();
-    const tokenDigest = inviteTokenDigest(token);
-    if (!tokenDigest) throw new ConvexError("Invitation unavailable.");
+    const lookup = inviteLookup(source);
+    if (!lookup) throw new ConvexError("Invitation unavailable.");
     const code = generateRandomString({ read: (bytes) => { crypto.getRandomValues(bytes); } }, "0123456789", 8);
-    const codeDigest = inviteCodeDigest(token, code);
-    const result = await ctx.runMutation(internal.fundInvitations.prepareCode, { tokenDigest, codeDigest });
+    const salt = newInviteToken();
+    const codeDigest = inviteCodeDigest(salt, code);
+    const result = await ctx.runMutation(internal.fundInvitations.prepareCode, { lookup, codeDigest, salt });
     if (result === "limited") throw new ConvexError("Too many requests. Wait before requesting another code.");
     if (result !== "ready") throw new ConvexError("Invitation unavailable.");
-    const email = await ctx.runQuery(internal.fundInvitations.codeRecipient, { tokenDigest, codeDigest });
+    const email = await ctx.runQuery(internal.fundInvitations.codeRecipient, { lookup, codeDigest });
     if (!email || !mailRecipientAllowed(email)) throw new ConvexError("Invitation unavailable.");
     const { error } = await client.emails.send({
       from, to: [email], subject: "Your family fund verification code",

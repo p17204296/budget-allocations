@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import type { InviteSource } from "../../convex/lib/fundInviteAccess";
 import { formatConstitutionDate, type ConstitutionDocument, type ConstitutionSource } from "../../convex/constitutionValidators";
 import { PdfPreview } from "./PdfPreview";
 import { Card, PageHeader, SectionCard } from "./ui";
@@ -76,13 +77,13 @@ function ConstitutionText({ source, document }: { source: ConstitutionSource; do
   );
 }
 
-export function ConstitutionReview({ token, onFund, onVerifyAgain, onUnavailable }: {
-  token: string;
+export function ConstitutionReview({ invitationSource, onFund, onVerifyAgain, onUnavailable }: {
+  invitationSource: InviteSource;
   onFund: (fundId: Id<"funds">) => void;
   onVerifyAgain: () => void;
   onUnavailable: () => void;
 }) {
-  const source = useMemo(() => ({ kind: "invitation", token } as const), [token]);
+  const source = useMemo(() => ({ kind: "invitation", ...invitationSource } as const), [invitationSource]);
   const { current, refresh } = useCurrentConstitution(source);
   const accept = useMutation(api.fundConstitution.accept);
   const [name, setName] = useState("");
@@ -103,7 +104,7 @@ export function ConstitutionReview({ token, onFund, onVerifyAgain, onUnavailable
     setPending(true);
     setError("");
     try {
-      const result = await accept({ token, versionId, fullName: name, agreed });
+      const result = await accept({ ...invitationSource, versionId, fullName: name, agreed });
       switch (result.kind) {
         case "joined":
           onFund(result.fundId);

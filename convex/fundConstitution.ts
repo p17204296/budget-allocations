@@ -3,10 +3,10 @@ import { paginationOptsValidator } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { constitutionDocument, constitutionSource, type ConstitutionSource } from "./constitutionValidators";
-import { paginated } from "./fundValidators";
+import { inviteSourceArgs, paginated } from "./fundValidators";
 import { getActiveFundMembership, getFundMembership, getRegularUser } from "./lib/fundAccess";
-import { checkInviteAccess, findInvite, inviteVerification } from "./lib/fundInviteAccess";
-import { inviteTokenDigest, normalizeEmail } from "./lib/fundInviteSecrets";
+import { checkInviteAccess, findInvite, inviteLookup, inviteVerification } from "./lib/fundInviteAccess";
+import { normalizeEmail } from "./lib/fundInviteSecrets";
 import { constitutionDocumentFrom, currentConstitution, nextConstitution, publishConstitution } from "./lib/publishConstitution";
 import { writeWorkspaceSetting } from "./lib/workspaceSettings";
 import { constitutionConsent, latestAcceptance } from "./lib/constitutionConsent";
@@ -27,9 +27,9 @@ async function constitutionAccess(ctx: QueryCtx, source: ConstitutionSource, now
     return member && member.status !== "active" && proposal && proposal.expiresAt > now
       ? { fundId: source.fundId, verificationEndsAt: proposal.expiresAt } : null;
   }
-  const digest = inviteTokenDigest(source.token);
-  if (!digest) return null;
-  const access = await checkInviteAccess(ctx, await findInvite(ctx, digest), user, now);
+  const lookup = inviteLookup(source);
+  if (!lookup) return null;
+  const access = await checkInviteAccess(ctx, await findInvite(ctx, lookup), user, now);
   if (access.kind !== "eligible") return null;
   const verification = inviteVerification(access.invite, user._id, now);
   return verification ? { fundId: access.invite.fundId, verificationEndsAt: verification.expiresAt } : null;
@@ -229,18 +229,18 @@ export const reactivate = mutation({
 });
 
 export const accept = mutation({
-  args: { token: v.string(), versionId: v.id("constitutionVersions"), fullName: v.string(), agreed: v.boolean() },
+  args: { ...inviteSourceArgs, versionId: v.id("constitutionVersions"), fullName: v.string(), agreed: v.boolean() },
   returns: v.union(
     v.object({ kind: v.literal("joined"), fundId: v.id("funds"), acceptanceId: v.id("constitutionAcceptances") }),
     v.object({ kind: v.literal("reviewCurrent") }),
     v.object({ kind: v.literal("verifyAgain") }),
     v.object({ kind: v.literal("unavailable") }),
   ),
-  handler: async (ctx, { token, versionId, fullName, agreed }) => {
+  handler: async (ctx, { versionId, fullName, agreed, ...source }) => {
     const user = await getRegularUser(ctx);
-    const digest = inviteTokenDigest(token);
-    if (!user || !digest) return { kind: "unavailable" } as const;
-    const invite = await findInvite(ctx, digest);
+    const lookup = inviteLookup(source);
+    if (!user || !lookup) return { kind: "unavailable" } as const;
+    const invite = await findInvite(ctx, lookup);
     if (invite?.consumedBy === user._id) {
       const existing = await ctx.db.query("constitutionAcceptances")
         .withIndex("by_invitation", (q) => q.eq("invitationId", invite._id)).unique();

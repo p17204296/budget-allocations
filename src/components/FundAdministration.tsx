@@ -65,13 +65,13 @@ export function FundAdministration({ fundId }: { fundId: Id<"funds"> }) {
         {invitations.status === "LoadingFirstPage" ? <p role="status">Loading invitations…</p> : invitations.results.length === 0 && <p>No invitations yet.</p>}
         <ul className="fund-admin-list">
           {invitations.results.map((invite) => {
-            const status = invite.used ? "Used" : invite.revoked ? "Revoked" : invite.expiresAt <= Date.now() ? "Expired" :
+            const status = invite.used ? "Used" : invite.declined ? "Declined" : invite.revoked ? "Revoked" : invite.expiresAt <= Date.now() ? "Expired" :
               invite.delivery === "failed" ? "Delivery failed" : invite.delivery === "sending" ? "Sending" : "Sent";
             return (
               <li key={invite.id}>
                 <strong>{invite.email}</strong>
                 <p>{status}</p>
-                {!invite.revoked && !invite.used && (
+                {!invite.revoked && !invite.used && !invite.declined && (
                   <div className="fund-admin-actions">
                     <button className="btn-secondary" type="button" disabled={busy} aria-label={`Replace invitation to ${invite.email}`}
                       onClick={() => void updateInvitation(() => send({ fundId, recipient: { replace: invite.id } }), "Replacement invitation sent.")}>Replace</button>
