@@ -8,14 +8,16 @@ import { IncomeManager } from "./IncomeManager";
 import { SettingsPage } from "./SettingsPage";
 import { SummaryDashboard } from "./SummaryDashboard";
 import { AdminPage } from "./AdminPage";
-import { Card, Icon, type IconName, SectionTitle } from "./ui";
+import { dashboardGreeting, DashboardRoles, type DashboardAccount } from "./DashboardIdentity";
+import { Icon, PageHeader, SectionCard } from "./ui";
+import { WorkspaceLayout, type WorkspaceTab } from "./WorkspaceLayout";
 import { getCurrencySymbol } from "../lib/currency";
 
 import { PlanningWorkspace } from "./PlanningWorkspace";
 
 export type TabId = "overview" | "whatif" | "allocations" | "accounts" | "income" | "settings" | "admin";
 
-const primaryTabs: { id: TabId; label: string; icon: IconName }[] = [
+const primaryTabs: WorkspaceTab<TabId>[] = [
   { id: "overview", label: "Overview", icon: "overview" },
   { id: "allocations", label: "Plan", icon: "allocations" },
   { id: "accounts", label: "Money", icon: "accounts" },
@@ -28,9 +30,11 @@ type BudgetPlannerProps = {
   activeTab: TabId;
   onTabChange: (tab: TabId) => void;
   isGuest: boolean;
+  account?: DashboardAccount;
+  onCreateFund?: () => void;
 };
 
-export function BudgetPlanner({ activeTab, onTabChange, isGuest }: BudgetPlannerProps) {
+export function BudgetPlanner({ activeTab, onTabChange, isGuest, account, onCreateFund }: BudgetPlannerProps) {
   const accountsQuery = useQuery(api.budget.getAccounts);
   const budgetItemsQuery = useQuery(api.budget.getBudgetItems);
   const incomeQuery = useQuery(api.budget.getIncome);
@@ -139,30 +143,21 @@ export function BudgetPlanner({ activeTab, onTabChange, isGuest }: BudgetPlanner
   }
 
   return (
-    <div className="planner-shell">
-      <nav className="desktop-nav" aria-label="Budget sections">
-        {tabs.map((tab) => (
-          <button key={tab.id} type="button" onClick={() => onTabChange(tab.id)} className={activeTab === tab.id ? "active" : ""} aria-current={activeTab === tab.id ? "page" : undefined}>
-            <Icon name={tab.icon} /><span>{tab.label}</span>
-          </button>
-        ))}
-      </nav>
-
-      <div className="planner-content" key={activeTab}>
+    <WorkspaceLayout tabs={tabs} activeTab={activeTab} label="Budget sections" onTabChange={onTabChange} contentKey={activeTab}>
         {isGuest ? <div className="guest-demo-banner"><span><Icon name="shield" /></span><div><strong>Your seven-day guest workspace</strong><p>Try every feature with your own figures. This temporary workspace is automatically deleted after seven days.</p></div></div> : null}
         {overLimitLabels.length > 0 ? <div className="guest-demo-banner"><span><Icon name="shield" /></span><div><strong>Older workspace over the record limit</strong><p>You have more than 200 {overLimitLabels.join(", ")}. Delete records you no longer need; hidden records will appear as space becomes available.</p></div></div> : null}
+        {activeTab === "overview" && !isGuest && <PageHeader title={dashboardGreeting(account)}
+          description={isAdmin && <DashboardRoles roles={["App administrator"]} />} />}
         {activeTab === "overview" ? (
           <div className="overview-layout">
-            <SummaryDashboard totalIncome={totalIncome} totalEssentials={totalEssentials} totalSavings={totalSavings} totalOutgoings={totalOutgoings} netTotal={netTotal} currency={currency} />
+            <SummaryDashboard totalIncome={totalIncome} totalEssentials={totalEssentials} totalSavings={totalSavings} totalOutgoings={totalOutgoings} netTotal={netTotal} currency={currency} heading={isGuest ? "h1" : "h2"} />
             <div className="budget-groups">
-              <Card>
-                <SectionTitle title="Essential expenses" subtitle="The monthly costs that keep life moving" accent="amber" value={`${symbol}${totalEssentials.toLocaleString()}`} />
-                <div className="surface-body"><BudgetItemManager category="essentials" items={essentialItems} accounts={accounts} currency={currency} /></div>
-              </Card>
-              <Card>
-                <SectionTitle title="Savings & goals" subtitle="Money set aside for your future" accent="mint" value={`${symbol}${totalSavings.toLocaleString()}`} />
-                <div className="surface-body"><BudgetItemManager category="savings" items={savingsItems} accounts={accounts} currency={currency} /></div>
-              </Card>
+              <SectionCard title="Essential expenses" subtitle="The monthly costs that keep life moving" accent="amber" value={`${symbol}${totalEssentials.toLocaleString()}`}>
+                <BudgetItemManager category="essentials" items={essentialItems} accounts={accounts} currency={currency} />
+              </SectionCard>
+              <SectionCard title="Savings & goals" subtitle="Money set aside for your future" accent="mint" value={`${symbol}${totalSavings.toLocaleString()}`}>
+                <BudgetItemManager category="savings" items={savingsItems} accounts={accounts} currency={currency} />
+              </SectionCard>
             </div>
           </div>
         ) : null}
@@ -170,17 +165,8 @@ export function BudgetPlanner({ activeTab, onTabChange, isGuest }: BudgetPlanner
         {activeTab === "accounts" ? <AccountManager currency={currency} /> : null}
         {activeTab === "income" ? <IncomeManager income={income} currency={currency} /> : null}
         {activeTab === "whatif" ? <PlanningWorkspace /> : null}
-        {activeTab === "settings" ? <SettingsPage isGuest={isGuest} /> : null}
+        {activeTab === "settings" ? <SettingsPage isGuest={isGuest} onCreateFund={onCreateFund} /> : null}
         {activeTab === "admin" && adminAccess?.isAdmin ? <AdminPage passwordResetEnabled={adminAccess.passwordResetEnabled} /> : null}
-      </div>
-
-      <nav className={`mobile-nav${isAdmin ? " has-admin" : ""}`} aria-label="Budget sections">
-        {tabs.map((tab) => (
-          <button key={tab.id} type="button" onClick={() => onTabChange(tab.id)} className={activeTab === tab.id ? "active" : ""} aria-current={activeTab === tab.id ? "page" : undefined}>
-            <Icon name={tab.icon} /><span>{tab.label}</span>
-          </button>
-        ))}
-      </nav>
-    </div>
+    </WorkspaceLayout>
   );
 }

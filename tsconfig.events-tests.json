@@ -7,6 +7,15 @@
     "tests/events.test.ts",
     "tests/eventsBackend.test.ts",
     "tests/eventsWorkspace.test.tsx",
-    "tests/eventAutosave.test.ts"
+    "tests/eventAutosave.test.ts",
+    "tests/fundWorkspaces.test.ts",
+    "tests/workspaceEntry.test.tsx",
+    "tests/fundInvitations.test.ts",
+    "tests/fundConstitution.test.ts",
+    "tests/fundAgreements.test.ts",
+    "tests/fundConstitutionAdmin.test.ts",
+    "tests/fundClaims.test.ts",
+    "tests/fundContributions.test.ts",
+    "tests/fundOperations.test.ts"
   ]
 }

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "../convex/_generated/api";
 
-export function SignInForm() {
+export function SignInForm({ allowGuest = true }: { allowGuest?: boolean }) {
   const { signIn } = useAuthActions();
   const [flow, setFlow] = useState<"signIn" | "signUp">("signIn");
   const [resetStep, setResetStep] = useState<"none" | "request" | "verify">("none");
@@ -61,11 +61,11 @@ export function SignInForm() {
         onSubmit={(e) => {
           e.preventDefault();
           setSubmitting(true);
-          const formData = new FormData(e.target as HTMLFormElement);
+          const formData = new FormData(e.currentTarget);
           formData.set("flow", flow);
           void signIn("password", formData).catch((error) => {
             let toastTitle = "";
-            if (error.message.includes("Invalid password")) {
+            if (error instanceof Error && error.message.includes("Invalid password")) {
               toastTitle = "Invalid password. Please try again.";
             } else {
               toastTitle =
@@ -113,15 +113,13 @@ export function SignInForm() {
           </button>
         </div>
       </form>
-      <div className="auth-divider">
-        <span>or continue without an account</span>
-      </div>
-      <button className="auth-button auth-button-secondary" onClick={() => void signIn("anonymous")}>
-        Try the app as a guest
-      </button>
-      <p className="auth-guest-note">
-        Try every feature without signing up. Guest data is private to this session and deleted after 7 days.
-      </p>
+      {allowGuest && (
+        <>
+          <div className="auth-divider"><span>or continue without an account</span></div>
+          <button className="auth-button auth-button-secondary" onClick={() => void signIn("anonymous")}>Try the app as a guest</button>
+          <p className="auth-guest-note">Try every feature without signing up. Guest data is private to this session and deleted after 7 days.</p>
+        </>
+      )}
     </div>
   );
 }
