@@ -102,7 +102,7 @@ describe("private fund claims", () => {
     await submit();
   });
 
-  it("scopes submitted evidence to the claimant and active treasurers in the same fund", async () => {
+  it("scopes submitted evidence to the claimant, administrators and active treasurers in the same fund", async () => {
     const { t, member, admin, peer, guest, treasurer, otherFundId, fundId, ref, save, accept, upload, submit,
       treasurerMembership, claimantMembership } = await setup();
     await accept();
@@ -110,13 +110,16 @@ describe("private fund claims", () => {
     const evidenceId = await upload();
     const file = { ...ref, evidenceId };
     expect(await treasurer.query(api.fundClaims.read, ref)).toBeNull();
+    expect(await admin.query(api.fundClaims.read, ref)).toBeNull();
     await expect(treasurer.action(api.fundClaimFiles.download, file)).rejects.toThrow(/unavailable/);
     await submit();
     expect((await treasurer.query(api.fundClaims.list, { fundId, view: "review", paginationOpts })).page).toHaveLength(1);
     expect(await treasurer.query(api.fundClaims.read, ref)).toMatchObject({ claimant: "Test claimant" });
     const attachment = await treasurer.action(api.fundClaimFiles.download, file);
     expect(Buffer.from(attachment.base64, "base64")).toEqual(Buffer.from(invoice));
-    for (const identity of [t, admin, peer, guest]) {
+    expect(await admin.query(api.fundClaims.read, ref)).toMatchObject({ meetingAdmin: true, canEditOnBehalf: false });
+    expect((await admin.action(api.fundClaimFiles.download, file)).base64).toBe(attachment.base64);
+    for (const identity of [t, peer, guest]) {
       expect(await identity.query(api.fundClaims.read, ref)).toBeNull();
       await expect(identity.action(api.fundClaimFiles.download, file)).rejects.toThrow(/unavailable/);
     }

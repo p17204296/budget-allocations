@@ -79,10 +79,12 @@ export async function evaluateClaim(ctx: QueryCtx, claim: Doc<"fundClaims">, now
   if (!category || category === "excluded") reasons.push("This expense category is excluded.");
   if (early && (!program || !rules.allowEarlyException)) reasons.push("The initial saving period has not ended.");
   if (!account || needsBankCheck(account, rules.bankCheckDays ?? 30, now)) reasons.push("Bank check needed.");
-  if (!reasons.length && Math.min(requested, costShare, eventRemaining, memberRemaining, cashAboveReserve) <= 0) reasons.push("There is no available payout within the fund limits.");
+  const maximum = reasons.length ? 0 : Math.min(requested, costShare, eventRemaining, memberRemaining, cashAboveReserve);
+  const exceptionMaximum = reasons.length ? 0 : Math.min(requested, claim.details.totalPence ?? 0, cashAboveReserve);
+  if (!reasons.length && maximum <= 0) reasons.push("There is no available payout within the fund limits.");
   const limits = {
     requested, costShare, eventRemaining, memberRemaining, availableCash, minimumReserve, cashAboveReserve,
-    maximum: reasons.length ? 0 : Math.min(requested, costShare, eventRemaining, memberRemaining, cashAboveReserve),
+    maximum, exceptionMaximum,
     version: version.version, exception, reasons,
     cashBeforeCommitments: account?.balancePence, otherCommitments: account ? account.reservedPence - keepOwn : undefined,
     expenseSharePercent: rules.costSharePercent,

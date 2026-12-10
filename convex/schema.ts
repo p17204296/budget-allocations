@@ -198,6 +198,7 @@ const applicationTables = {
     .index("by_fund_claimant_status_and_recorder", ["fundId", "claimantId", "status", "openedOnBehalfBy"])
     .index("by_fund_and_recorder", ["fundId", "openedOnBehalfBy"])
     .index("by_fund_and_shared", ["fundId", "sharedWithTreasurers"]).index("by_event", ["eventId"])
+    .index("by_fund_and_submitted", ["fundId", "submittedAt"])
     .index("by_fund_and_public_at", ["fundId", "publicAt"]),
   fundClaimEvidence: defineTable({
     claimId: v.id("fundClaims"), storageId: v.id("_storage"), filename: v.string(), mimeType: claimEvidenceType, digest: v.string(),
@@ -212,7 +213,7 @@ const applicationTables = {
     fundId: v.id("funds"), claimId: v.id("fundClaims"), versionId: v.id("constitutionVersions"), startedBy: v.id("users"),
     claimRevision: v.number(), voters: v.array(v.id("fundMemberships")), voterEvidence: v.array(v.id("fundClaimEvidence")),
     status: voteStatus, amountPence: v.number(), yesRequired: v.number(), yes: v.number(), no: v.number(), closesAt: v.number(),
-    limits: decisionLimits, exceptionReason: v.optional(v.string()), holdReason: v.optional(v.string()),
+    limits: decisionLimits, exceptionReason: v.optional(v.string()), amountException: v.optional(v.boolean()), holdReason: v.optional(v.string()),
     ballotVisibility: v.optional(ballotVisibility),
     loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()), loanPlan: v.optional(loanPlan),
     showPendingVoterNames: v.optional(v.boolean()),
@@ -230,11 +231,14 @@ const applicationTables = {
     senderId: v.optional(v.id("users")), authorisedBy: v.optional(v.id("users")), confirmedBy: v.optional(v.id("users")), recordedBy: v.optional(v.id("users")),
     authorisedOnBehalfOf: v.optional(v.id("users")), recordedOnBehalfOf: v.optional(v.id("users")), confirmedOnBehalfOf: v.optional(v.id("users")),
     payee: v.optional(v.string()), transferDay: v.optional(v.string()), bankReference: v.optional(v.string()),
-    bankReferenceKey: v.optional(v.string()), actualPence: v.optional(v.number()),
+    bankReferenceKey: v.optional(v.string()), bankTransactionId: v.optional(v.string()), transferProofDigest: v.optional(v.string()),
+    actualPence: v.optional(v.number()),
     proofId: v.optional(v.id("fundClaimEvidence")), entryId: v.optional(v.id("fundLedgerEntries")),
     preparationRevision: v.optional(v.number()), transferAttempt: v.optional(v.number()), transferRevision: v.optional(v.number()),
   }).index("by_vote", ["voteId"]).index("by_event", ["eventId"])
     .index("by_fund_and_bank_reference", ["fundId", "bankReferenceKey"])
+    .index("by_fund_and_bank_transaction", ["fundId", "bankTransactionId"])
+    .index("by_fund_and_transfer_proof", ["fundId", "transferProofDigest", "bankTransactionId"])
     .index("by_claimant_and_active", ["fundId", "claimantId", "active"])
     .index("by_claimant_and_settled_day", ["fundId", "claimantId", "settledDay"]),
   fundLoans: defineTable({

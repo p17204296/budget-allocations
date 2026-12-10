@@ -279,7 +279,7 @@ describe("fund voting and payouts", () => {
     expect(await owner.mutation(api.fundClaims.openDraft, { fundId })).toBe(personalDraft);
     expect(await organiser.query(api.fundClaims.read, { fundId, id: personalDraft })).toBeNull();
     expect(await outsider.query(api.fundClaims.read, claim)).toBeNull();
-    expect((await organiser.query(api.fundClaims.list, { fundId, view: "meeting", paginationOpts: page })).page).toMatchObject([{ id }]);
+    expect((await organiser.query(api.fundClaims.list, { fundId, view: "meetingDrafts", paginationOpts: page })).page).toMatchObject([{ id }]);
     await organiser.mutation(api.fundClaims.saveDraft, { ...claim, revision: 0,
       details: { category: "repairs", expenseDate: "2027-04-08", description: "Synthetic repair details", totalPence: 60000, requestedPence: 9000 } });
     await organiser.action(api.fundClaimFiles.upload, { ...claim, filename: "estimate.pdf", bytes });
@@ -328,6 +328,107 @@ describe("fund voting and payouts", () => {
       { action: "paid", recorder: "Meeting organiser", subject: "Synthetic member" },
     ] } });
     expect((await admin.query(api.fundLedger.entries, { fundId, paginationOpts: page })).page.filter((item) => item.kind === "payout")).toHaveLength(1);
+  });
+
+  it("lets an administrator record a unanimous exception and finish a member-submitted claim at a meeting", async () => {
+    const { t, admin, owner, voter, fundId, members, accept, check, newClaim, openVote } = await setup();
+    const organiserId = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert("users", { name: "Meeting organiser" });
+      await ctx.db.insert("fundMemberships", { fundId, userId, status: "active", roles: ["administrator"] });
+      return userId;
+    });
+    const organiser = t.withIdentity({ subject: `${organiserId}|synthetic-session` });
+    await Promise.all([accept(voter), accept(organiser)]);
+    await check(80000);
+    const { ref } = await newClaim();
+    expect((await organiser.query(api.fundClaims.list, { fundId, view: "meeting", paginationOpts: page })).page).toMatchObject([{ id: ref.id }]);
+    expect(await organiser.query(api.fundClaims.read, ref)).toMatchObject({ meetingAdmin: true, meeting: false, canEditOnBehalf: false });
+    expect(await organiser.query(api.fundVotes.review, ref)).toMatchObject({ maximum: 15000, exceptionMaximum: 20000 });
+    const original = await openVote(ref);
+    await voter.mutation(api.fundVotes.cast, { ...original, yes: true });
+    const proposal = { ...ref, replacingVoteId: original.voteId, amountPence: 20000, publicSummary: "One-off urgent repair",
+      day: "2027-04-10", reference: "Synthetic meeting minutes", yes: 4, no: 0, attested: true, amountException: true,
+      exceptionReason: "Essential repair needed this week." };
+    await expect(organiser.mutation(api.fundVotes.recordMeetingApproval, { ...proposal, replacingVoteId: undefined })).rejects.toThrow(/current proposal changed/);
+    await expect(organiser.mutation(api.fundVotes.recordMeetingApproval, { ...proposal, yes: 3, no: 1 })).rejects.toThrow(/4 yes votes/);
+    await expect(organiser.mutation(api.fundVotes.recordMeetingApproval, { ...proposal, amountPence: 20001 })).rejects.toThrow(/even with an exception/);
+    expect(await voter.query(api.fundVotes.detail, ref)).toMatchObject({ status: "open", ballot: true });
+
+    await organiser.mutation(api.fundVotes.recordMeetingApproval, proposal);
+    expect(await voter.query(api.fundVotes.detail, ref)).toMatchObject({
+      amountPence: 20000, status: "passed", yesRequired: 4, amountException: { normalMaximum: 15000, reason: proposal.exceptionReason },
+    });
+    expect((await owner.query(api.fundVotes.history, { ...ref, paginationOpts: page })).page)
+      .toContainEqual(expect.objectContaining({ id: original.voteId, status: "closed", yes: 1 }));
+    const payout = await organiser.query(api.fundPayouts.detail, ref);
+    if (!payout) throw new Error("Expected an exception payout.");
+    const payment = { fundId, payoutId: payout.id };
+    await organiser.mutation(api.fundPayouts.prepare, { ...payment, payee: "Synthetic recipient",
+      meeting: { sender: members.admin, checker: members.second, attested: true } });
+    const proofId = await organiser.action(api.fundClaimFiles.upload, { ...ref, filename: "receipt.pdf", bytes, purpose: "transfer" });
+    await organiser.mutation(api.fundPayouts.recordTransfer, { ...payment, reference: "Repairs", day: proposal.day,
+      amountPence: 20000, proofId, onBehalf: members.admin });
+    await organiser.mutation(api.fundPayouts.confirm, { ...payment, reviewedRevision: 1, onBehalf: members.second, confirmedOnBehalf: true });
+    const paid = await owner.query(api.fundClaims.read, ref);
+    expect(paid?.status).toBe("paid");
+    expect(paid?.progress.meetingActivity?.map(({ action }) => action)).toEqual(["decision", "preparation", "approval", "transfer", "paid"]);
+    expect((await admin.query(api.fundLedger.entries, { fundId, paginationOpts: page })).page)
+      .toContainEqual(expect.objectContaining({ kind: "payout", cashPence: -20000 }));
+  });
+
+  it("requires unanimous online approval above the normal cap and allows a fresh vote within the cap", async () => {
+    const { admin, second, voter, fundId, accept, check, newClaim } = await setup();
+    await accept(voter);
+    await check(68000);
+    const { ref } = await newClaim();
+    const proposal = { ...ref, amountPence: 17500, publicSummary: "One-off urgent repair" };
+    await expect(admin.mutation(api.fundVotes.start, proposal)).rejects.toThrow(/requires unanimous approval/);
+    await expect(admin.mutation(api.fundVotes.start, { ...proposal, amountException: true, amountPence: 18001,
+      exceptionReason: "Essential repair needed this week." })).rejects.toThrow(/even with an exception/);
+    const voteId = await admin.mutation(api.fundVotes.start, { ...proposal, amountException: true, exceptionReason: "Essential repair needed this week." });
+    for (const who of [admin, second]) await who.mutation(api.fundVotes.cast, { fundId, voteId, yes: true });
+    expect(await voter.query(api.fundVotes.detail, ref)).toMatchObject({ status: "open", yes: 2, yesRequired: 3 });
+    await voter.mutation(api.fundVotes.cast, { fundId, voteId, yes: false });
+    expect(await voter.query(api.fundVotes.detail, ref)).toMatchObject({ status: "declined" });
+    expect(await admin.query(api.fundPayouts.detail, ref)).toBeNull();
+    const next = await admin.mutation(api.fundVotes.start, { ...proposal, amountPence: 15000, reissueReason: "Use the normal fund limit." });
+    for (const who of [admin, second]) await who.mutation(api.fundVotes.cast, { fundId, voteId: next, yes: true });
+    expect(await admin.query(api.fundPayouts.detail, ref)).toMatchObject({ state: "reserved", amountPence: 15000 });
+  });
+
+  it("allows a reused bank reference for separate payments and rejects duplicated transaction IDs or proof", async () => {
+    const { admin, second, fundId, check, newClaim, openVote } = await setup();
+    await check(90000);
+    await admin.mutation(api.fundPayouts.setReviewMode, { fundId, mode: "oneTreasurer" });
+    async function preparePayment() {
+      const { ref } = await newClaim();
+      const vote = await openVote(ref);
+      for (const who of [admin, second]) await who.mutation(api.fundVotes.cast, { ...vote, yes: true });
+      const payout = await admin.query(api.fundPayouts.detail, ref);
+      if (!payout) throw new Error("Expected a payout.");
+      const payment = { fundId, payoutId: payout.id };
+      await admin.mutation(api.fundPayouts.prepare, { ...payment, payee: "Synthetic recipient", expectedReviewMode: "oneTreasurer" });
+      return { ref, payment };
+    }
+    const transfer = { day: "2027-04-10", reference: "Family support", amountPence: 8000 };
+    const first = await preparePayment();
+    const proofId = await admin.action(api.fundClaimFiles.upload, { ...first.ref, filename: "first.pdf", bytes, purpose: "transfer" });
+    await admin.mutation(api.fundPayouts.recordTransfer, { ...first.payment, ...transfer, proofId, bankTransactionId: "Bank-ABC" });
+    const confirmFirst = { ...first.payment, reviewedRevision: 1 };
+    const firstEntry = await admin.mutation(api.fundPayouts.confirm, confirmFirst);
+    expect(await admin.mutation(api.fundPayouts.confirm, confirmFirst)).toBe(firstEntry);
+    const next = await preparePayment();
+    const copiedProof = await admin.action(api.fundClaimFiles.upload, { ...next.ref, filename: "copied.pdf", bytes, purpose: "transfer" });
+    await expect(admin.mutation(api.fundPayouts.recordTransfer, { ...next.payment, ...transfer, proofId: copiedProof }))
+      .rejects.toThrow(/file is already used/);
+    const secondBytes = new TextEncoder().encode("%PDF-1.7\nAnother bank transfer proof").buffer;
+    const secondProof = await admin.action(api.fundClaimFiles.upload, { ...next.ref, filename: "second.pdf", bytes: secondBytes, purpose: "transfer" });
+    await expect(admin.mutation(api.fundPayouts.recordTransfer, { ...next.payment, ...transfer, proofId: secondProof, bankTransactionId: " bank-ABC " }))
+      .rejects.toThrow(/transaction ID is already recorded/);
+    await admin.mutation(api.fundPayouts.recordTransfer, { ...next.payment, ...transfer, proofId: secondProof });
+    await admin.mutation(api.fundPayouts.confirm, { ...next.payment, reviewedRevision: 1 });
+    const ledger = await admin.query(api.fundLedger.entries, { fundId, paginationOpts: page });
+    expect(ledger.page.filter(({ kind, reference }) => kind === "payout" && reference === transfer.reference)).toHaveLength(2);
   });
 
   it("gives the draft owner a live ceiling from the current rules without changing the saved draft", async () => {
@@ -810,7 +911,7 @@ describe("fund voting and payouts", () => {
       state: "sent", recordedProof: { id: proofId, filename: "synthetic-transfer.pdf", mimeType: "application/pdf" },
     });
     expect((await second.query(api.fundClaims.read, ref))?.progress.nextStep).toMatchObject({ kind: "confirmPayment", canAct: true });
-    expect((await admin.query(api.fundClaims.read, ref))?.progress.nextStep).toMatchObject({ kind: "confirmPayment", canAct: false });
+    expect((await admin.query(api.fundClaims.read, ref))?.progress.nextStep).toMatchObject({ kind: "confirmPayment", canAct: true });
     await second.mutation(api.fundPayouts.confirm, { ...action, reviewedRevision: 1 });
     expect(await owner.query(api.fundPayouts.detail, ref)).toMatchObject({ state: "paid", actualPence: 8000, loanPence: 6000 });
     expect(await voter.query(api.fundDashboard.claim, ref)).toMatchObject({ status: "paid", progress: { paidDay: "2027-04-10" } });

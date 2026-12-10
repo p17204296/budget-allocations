@@ -15,7 +15,7 @@ import { evaluateClaim } from "./lib/fundEligibility";
 import { auditOnBehalf } from "./lib/meetingAudit";
 
 export const list = query({
-  args: { fundId: v.id("funds"), view: v.union(v.literal("mine"), v.literal("review"), v.literal("meeting")), stage: v.optional(claimStage), paginationOpts: paginationOptsValidator },
+  args: { fundId: v.id("funds"), view: v.union(v.literal("mine"), v.literal("review"), v.literal("meeting"), v.literal("meetingDrafts")), stage: v.optional(claimStage), paginationOpts: paginationOptsValidator },
   returns: paginated(v.object({
     id: v.id("fundClaims"), category: v.optional(claimCategory), status: claimStatus, preview: v.string(),
     requestedPence: v.optional(v.number()), sharedWithTreasurers: v.boolean(),
@@ -23,12 +23,15 @@ export const list = query({
   })),
   handler: async (ctx, { fundId, view, stage, paginationOpts }) => {
     const member = await getCurrentFundMember(ctx, fundId);
-    if (!member || (view === "review" && !member.roles.includes("treasurer")) || (view === "meeting" && !member.roles.includes("administrator"))) {
+    if (!member || (view === "review" && !member.roles.includes("treasurer")) ||
+      ((view === "meeting" || view === "meetingDrafts") && !member.roles.includes("administrator"))) {
       return { page: [], isDone: true, continueCursor: "" };
     }
     const rows = view === "mine"
       ? ctx.db.query("fundClaims").withIndex("by_fund_and_claimant", (q) => q.eq("fundId", fundId).eq("claimantId", member.userId))
-      : view === "meeting" ? ctx.db.query("fundClaims").withIndex("by_fund_and_recorder", (q) => q.eq("fundId", fundId).gt("openedOnBehalfBy", undefined))
+      : view === "meeting" ? ctx.db.query("fundClaims").withIndex("by_fund_and_submitted", (q) => q.eq("fundId", fundId).gt("submittedAt", undefined))
+      : view === "meetingDrafts" ? ctx.db.query("fundClaims").withIndex("by_fund_and_recorder", (q) => q.eq("fundId", fundId).gt("openedOnBehalfBy", undefined))
+        .filter((q) => q.and(q.eq(q.field("submittedAt"), undefined), q.eq(q.field("status"), "draft")))
       : ctx.db.query("fundClaims").withIndex("by_fund_and_shared", (q) => q.eq("fundId", fundId).eq("sharedWithTreasurers", true));
     const page = await rows.order("desc").paginate({ ...paginationOpts, maximumRowsRead: 32 });
     return { ...page, page: await Promise.all(page.page.filter((claim) =>
@@ -47,7 +50,7 @@ export const preview = query({
   handler: async (ctx, { fundId, id, category, totalPence }) => {
     if (!Number.isSafeInteger(totalPence) || totalPence < 1) return null;
     const access = await claimAccess(ctx, { fundId, id });
-    if (!access || (!access.owner && !access.meetingAdmin) || (access.claim.status !== "draft" && access.claim.status !== "needsInformation")) return null;
+    if (!access || (!access.owner && !access.canEditOnBehalf) || (access.claim.status !== "draft" && access.claim.status !== "needsInformation")) return null;
     const { claim } = access;
     const preview = await evaluateClaim(ctx, {
       ...claim, details: { ...claim.details, category, totalPence, requestedPence: totalPence },
@@ -67,7 +70,7 @@ export const read = query({
     id: v.id("fundClaims"), owner: v.boolean(), status: claimStatus, revision: v.number(), details: claimDetails,
     sharedWithTreasurers: v.boolean(), submittedAt: v.optional(v.number()), claimant: v.optional(v.string()), evidenceMaxMb: v.number(),
     shareRequesterName: v.optional(v.boolean()),
-    meetingAdmin: v.boolean(), meeting: v.boolean(),
+    meetingAdmin: v.boolean(), canEditOnBehalf: v.boolean(), meeting: v.boolean(),
     progress: claimProgress,
     evidence: v.array(v.object({ id: v.id("fundClaimEvidence"), filename: v.string(), mimeType: claimEvidenceType, purpose: claimEvidencePurpose })),
   })),
@@ -75,7 +78,7 @@ export const read = query({
     const normalId = ctx.db.normalizeId("fundClaims", id);
     const access = normalId && await claimAccess(ctx, { fundId, id: normalId });
     if (!access) return null;
-    const { claim, owner, membership, meetingAdmin } = access;
+    const { claim, owner, membership, meetingAdmin, canEditOnBehalf } = access;
     const [expenseFiles, voterFiles, claimant, { progress }] = await Promise.all([
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", undefined)).take(claimEvidenceLimit),
       ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) => q.eq("claimId", claim._id).eq("purpose", "voter")).take(claimEvidenceLimit),
@@ -86,7 +89,7 @@ export const read = query({
       id: claim._id, owner, status: claim.status, revision: claim.revision, details: claim.details,
       sharedWithTreasurers: claim.sharedWithTreasurers, submittedAt: claim.submittedAt, evidenceMaxMb: claimEvidenceMaxMb(),
       claimant: claimant ?? undefined, shareRequesterName: owner ? claim.shareRequesterName ?? false : undefined, progress,
-      meetingAdmin, meeting: Boolean(claim.openedOnBehalfBy),
+      meetingAdmin, canEditOnBehalf, meeting: Boolean(claim.openedOnBehalfBy),
       evidence: [...expenseFiles, ...voterFiles].map((file) => ({ id: file._id, filename: file.filename, mimeType: file.mimeType, purpose: file.purpose })),
     };
   },
@@ -145,7 +148,7 @@ export const openOnBehalf = mutation({
 
 async function requireClaimEditor(ctx: QueryCtx, args: { fundId: Id<"funds">; id: Id<"fundClaims"> }) {
   const access = await claimAccess(ctx, args);
-  if (!access || (!access.owner && (!access.meetingAdmin || !await getActiveFundMembership(ctx, access.claim.claimantId, args.fundId)))) {
+  if (!access || (!access.owner && (!access.canEditOnBehalf || !await getActiveFundMembership(ctx, access.claim.claimantId, args.fundId)))) {
     throw new ConvexError("Claim unavailable.");
   }
   return access;
@@ -239,14 +242,14 @@ export const sendMessage = mutation({
   handler: async (ctx, { kind, text, ...args }) => {
     const access = await claimAccess(ctx, args);
     if (!access) throw new ConvexError("Claim unavailable.");
-    const { claim, owner, userId, meetingAdmin } = access;
+    const { claim, owner, userId, canEditOnBehalf } = access;
     text = text.trim();
     if (!text || text.length > 1500) throw new ConvexError("Enter a message of up to 1,500 characters.");
     if (kind === "help" && owner && claim.status === "draft" && !claim.sharedWithTreasurers) {
       await ctx.db.patch("fundClaims", claim._id, { sharedWithTreasurers: true });
     } else if (kind === "request" && !owner && claim.status === "submitted") {
       await ctx.db.patch("fundClaims", claim._id, { status: "needsInformation" });
-    } else if (kind === "reply" && (owner || meetingAdmin) && claim.status === "needsInformation") {
+    } else if (kind === "reply" && (owner || canEditOnBehalf) && claim.status === "needsInformation") {
       if (!owner) await requireClaimEditor(ctx, args);
       const { category, expenseDate, description, requestedPence, totalPence } = claim.details;
       if (!category || !expenseDate || !description || !requestedPence || !totalPence || requestedPence > totalPence) {
@@ -268,8 +271,8 @@ async function attachmentScope(ctx: QueryCtx, args: { fundId: Id<"funds">; id: I
   Promise<Infer<typeof uploadScope> | null> {
   const access = await claimAccess(ctx, args);
   if (!access) return null;
-  const { claim, owner, userId, meetingAdmin } = access;
-  if (!args.purpose) return (owner || (meetingAdmin && await getActiveFundMembership(ctx, claim.claimantId, args.fundId))) &&
+  const { claim, owner, userId, meetingAdmin, canEditOnBehalf } = access;
+  if (!args.purpose) return (owner || (canEditOnBehalf && await getActiveFundMembership(ctx, claim.claimantId, args.fundId))) &&
     (claim.status === "draft" || claim.status === "needsInformation") ? {} : null;
   if (owner) return null;
   if (args.purpose === "voter") return claim.status === "submitted" || claim.status === "needsInformation" ? {} : null;

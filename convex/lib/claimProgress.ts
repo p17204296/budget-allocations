@@ -7,7 +7,6 @@ import { readPayoutReviewMode } from "./payoutReview";
 import { fundMemberDisplayName } from "./constitutionConsent";
 
 async function meetingActivity(ctx: QueryCtx, claim: Doc<"fundClaims">, vote: Doc<"fundVotes"> | null, payout: Doc<"fundPayouts"> | null) {
-  if (!claim.openedOnBehalfBy) return;
   type Entry = NonNullable<ClaimProgress["meetingActivity"]>[number];
   const events: { action: Entry["action"]; actor?: Id<"users">; subject?: Id<"users"> }[] = [
     { action: "opened", actor: claim.openedOnBehalfBy, subject: claim.claimantId },
@@ -19,6 +18,7 @@ async function meetingActivity(ctx: QueryCtx, claim: Doc<"fundClaims">, vote: Do
     { action: "paid", actor: payout?.confirmedBy, subject: payout?.confirmedOnBehalfOf },
   ];
   const ids = new Set(events.flatMap(({ actor, subject }) => actor && subject ? [actor, subject] : []));
+  if (!ids.size) return;
   const names = new Map(await Promise.all([...ids].map(async (id) => [id, await fundMemberDisplayName(ctx, claim.fundId, id)] as const)));
   return events.flatMap(({ action, actor, subject }) => actor && subject ? [{
     action, recorder: names.get(actor) ?? "Fund administrator", subject: names.get(subject) ?? "Fund member",

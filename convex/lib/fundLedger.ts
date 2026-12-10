@@ -79,13 +79,17 @@ async function addPeriod(ctx: MutationCtx, fundId: Id<"funds">, day: string, del
   }
 }
 
-export async function bankReferenceAvailable(ctx: QueryCtx, fundId: Id<"funds">, reference: string, exceptPayoutId?: Id<"fundPayouts">) {
-  const key = reference.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+export function bankReferenceKey(reference: string) {
+  return reference.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+}
+
+export async function bankReferenceAvailable(ctx: QueryCtx, fundId: Id<"funds">, reference: string) {
+  const key = bankReferenceKey(reference);
   const [entry, payout] = await Promise.all([
     ctx.db.query("fundLedgerEntries").withIndex("by_fund_and_reference", (q) => q.eq("fundId", fundId).eq("referenceKey", key)).first(),
     ctx.db.query("fundPayouts").withIndex("by_fund_and_bank_reference", (q) => q.eq("fundId", fundId).eq("bankReferenceKey", key)).first(),
   ]);
-  return entry || (payout && payout._id !== exceptPayoutId) ? null : key;
+  return entry || payout ? null : key;
 }
 
 export async function post(ctx: MutationCtx, account: Doc<"fundLedgerAccounts">, entry: Entry) {

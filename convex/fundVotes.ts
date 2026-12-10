@@ -1,5 +1,5 @@
 import { paginationOptsValidator } from "convex/server";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
@@ -21,8 +21,21 @@ const empty = { page: [], continueCursor: "", isDone: true };
 const dayMs = 86_400_000;
 const visibleVoteCounts = { yes: v.optional(v.number()), no: v.optional(v.number()), votesCast: v.number() };
 const defaultLoanTerms = "Monthly interest-free instalments.";
-const proposalFields = { amountPence: v.number(), publicSummary: v.string(), exceptionReason: v.optional(v.string()),
+const proposalFields = { amountPence: v.number(), publicSummary: v.string(), exceptionReason: v.optional(v.string()), amountException: v.optional(v.boolean()),
   loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()), loanPlan: v.optional(loanPlan) };
+
+function proposalLimits(limits: Infer<typeof decisionLimits>, amount: number, amountExceptionRequested?: boolean, reason?: string) {
+  pence(amount, 1);
+  const amountException = amount > limits.maximum;
+  if (amountException && (!amountExceptionRequested || amount > (limits.exceptionMaximum ?? 0))) {
+    throw new ConvexError(limits.reasons[0] ?? (amountExceptionRequested
+      ? "The amount exceeds what is available even with an exception."
+      : "The amount exceeds the fund limit. A one-off exception requires unanimous approval."));
+  }
+  const exception = limits.exception || amountException;
+  return { limits: { ...limits, exception }, amountException: amountException ? true : undefined,
+    exceptionReason: exception ? label(reason ?? "") : undefined };
+}
 
 async function eligibleMembers(ctx: QueryCtx, fundId: Id<"funds">, claimantId: Id<"users">) {
   const members = await ctx.db.query("fundMemberships").withIndex("by_fund_status_roles", (q) =>
@@ -75,7 +88,7 @@ export const review = query({
   handler: async (ctx, { fundId, id }) => {
     const [actor, claim] = await Promise.all([getCurrentFundMember(ctx, fundId), ctx.db.get("fundClaims", id)]);
     if (!actor || claim?.fundId !== fundId || !claim.submittedAt ||
-      (!actor.roles.includes("treasurer") && !(claim.openedOnBehalfBy && actor.roles.includes("administrator")))) return null;
+      (!actor.roles.includes("treasurer") && !actor.roles.includes("administrator"))) return null;
     const data = await evaluateClaim(ctx, claim, Date.now(), claim.payoutId);
     return data?.limits ?? null;
   },
@@ -102,7 +115,7 @@ export const start = mutation({
   args: { ...claimRef, ...proposalFields, reissueReason: v.optional(v.string()),
     expectedVisibility: v.optional(ballotVisibility) },
   returns: v.id("fundVotes"),
-  handler: async (ctx, { fundId, id, amountPence, publicSummary, exceptionReason, reissueReason, loanPence, loanTerms, loanPlan: proposedPlan, expectedVisibility }) => {
+  handler: async (ctx, { fundId, id, amountPence, publicSummary, exceptionReason, amountException, reissueReason, loanPence, loanTerms, loanPlan: proposedPlan, expectedVisibility }) => {
     const now = Date.now();
     const actor = await requireFundTreasurer(ctx, fundId);
     const visibility = (await ctx.db.get("funds", fundId))?.ballotVisibility ?? "anonymous";
@@ -129,9 +142,8 @@ export const start = mutation({
     if (!await getActiveFundMembership(ctx, claim.claimantId, fundId)) throw new ConvexError("The member's fund access is no longer active.");
     await requireConstitutionConsent(ctx, fundId, claim.claimantId, now);
     const data = await evaluateClaim(ctx, claim, now);
-    pence(amountPence, 1);
-    if (!data || amountPence > data.limits.maximum) throw new ConvexError(data?.limits.reasons[0] ?? "The amount exceeds the permitted payout.");
-    const exception = data.limits.exception ? label(exceptionReason ?? "") : undefined;
+    if (!data) throw new ConvexError("Publish the fund rules before approving a payment.");
+    const decision = proposalLimits(data.limits, amountPence, amountException, exceptionReason);
     const voters = (await eligibleMembers(ctx, fundId, claim.claimantId)).map((member) => member._id);
     const evidence = await ctx.db.query("fundClaimEvidence").withIndex("by_claim_and_purpose", (q) =>
       q.eq("claimId", id).eq("purpose", "voter")).take(5);
@@ -143,8 +155,8 @@ export const start = mutation({
     const voteId = await ctx.db.insert("fundVotes", {
       fundId, claimId: id, versionId: data.version._id, claimRevision: claim.revision, startedBy: actor.userId,
       voters, voterEvidence, status: holdReason ? "held" : "open", amountPence,
-      yesRequired: yesThreshold(voters.length, amountPence, data.limits.exception, data.rules),
-      yes: 0, no: 0, closesAt, limits: data.limits, exceptionReason: exception, holdReason, loanPence, loanTerms: terms,
+      yesRequired: yesThreshold(voters.length, amountPence, decision.limits.exception, data.rules),
+      yes: 0, no: 0, closesAt, ...decision, holdReason, loanPence, loanTerms: terms,
       loanPlan: loanPence ? proposedPlan : undefined, ballotVisibility: visibility,
       showPendingVoterNames: visibility === "named" ? true : undefined,
     });
@@ -160,11 +172,12 @@ export const start = mutation({
 });
 
 export const recordMeetingApproval = mutation({
-  args: { ...claimRef, ...proposalFields, day: v.string(), reference: v.string(), yes: v.number(), no: v.number(), attested: v.boolean() },
+  args: { ...claimRef, ...proposalFields, day: v.string(), reference: v.string(), yes: v.number(), no: v.number(), attested: v.boolean(),
+    replacingVoteId: v.optional(v.id("fundVotes")) },
   returns: v.id("fundVotes"),
-  handler: async (ctx, { fundId, id, day, reference, yes, no, attested, ...proposal }) => {
+  handler: async (ctx, { fundId, id, day, reference, yes, no, attested, replacingVoteId, ...proposal }) => {
     const [admin, claim] = await Promise.all([requireFundAdministrator(ctx, fundId), ctx.db.get("fundClaims", id)]);
-    if (claim?.fundId !== fundId || !claim.openedOnBehalfBy || claim.claimantId === admin.userId) throw new ConvexError("Meeting claim unavailable.");
+    if (claim?.fundId !== fundId || !claim.submittedAt || claim.claimantId === admin.userId) throw new ConvexError("Meeting claim unavailable.");
     if (!attested || !Number.isSafeInteger(yes) || !Number.isSafeInteger(no) || yes < 0 || no < 0) throw new ConvexError("Confirm the actual vote and enter whole-number totals.");
     const now = Date.now();
     bankDay(day, now);
@@ -177,7 +190,10 @@ export const recordMeetingApproval = mutation({
       existing.loanPence === proposal.loanPence && existing.loanTerms === termsRequested &&
       existing.loanPlan?.firstDueDay === proposal.loanPlan?.firstDueDay && existing.loanPlan?.installments === proposal.loanPlan?.installments &&
       existing.exceptionReason === (existing.limits.exception ? label(proposal.exceptionReason ?? "") : undefined)) return existing._id;
-    if (claim.status !== "submitted" || claim.voteId || claim.payoutId) throw new ConvexError("This claim already has a decision or is awaiting more information.");
+    if (!["submitted", "voting", "declined", "paymentHold"].includes(claim.status) || claim.payoutId) {
+      throw new ConvexError("This claim has a payment in progress or is awaiting more information.");
+    }
+    if (claim.voteId !== replacingVoteId) throw new ConvexError("The current proposal changed. Review the claim before recording a meeting decision.");
     if (!await getActiveFundMembership(ctx, claim.claimantId, fundId)) throw new ConvexError("The claimant must be an active fund member.");
     await requireConstitutionConsent(ctx, fundId, claim.claimantId, now);
     const [data, members, required] = await Promise.all([
@@ -186,22 +202,29 @@ export const recordMeetingApproval = mutation({
         q.eq("fundId", fundId).eq("requiresAgreement", true).lte("effectiveAt", now)).order("desc").first(),
     ]);
     const { amountPence, loanPence, loanPlan } = proposal;
-    pence(amountPence, 1);
-    if (!data || amountPence > data.limits.maximum) throw new ConvexError(data?.limits.reasons[0] ?? "The amount exceeds the permitted payout.");
+    if (!data) throw new ConvexError("Publish the fund rules before approving a payment.");
+    const decision = proposalLimits(data.limits, amountPence, proposal.amountException, proposal.exceptionReason);
     const agreements = await Promise.all(members.map(({ userId }) => latestAcceptance(ctx, fundId, userId)));
     if (!members.length || yes + no > agreements.filter((agreement) => agreement && agreement.version >= (required?.version ?? 0)).length) {
       throw new ConvexError("Only eligible members who have agreed to the fund rules can be counted. The claimant sits out.");
     }
-    const yesRequired = yesThreshold(members.length, amountPence, data.limits.exception, data.rules);
+    const yesRequired = yesThreshold(members.length, amountPence, decision.limits.exception, data.rules);
     if (yes < yesRequired) throw new ConvexError(`The fund rules require ${yesRequired} yes votes from ${members.length} eligible members for this amount.`);
     const loanTerms = repaymentTerms(data.rules, now, proposal);
     const voteId = await ctx.db.insert("fundVotes", {
       fundId, claimId: id, versionId: data.version._id, claimRevision: claim.revision, startedBy: admin.userId,
       voters: members.map(({ _id }) => _id), voterEvidence: [], status: "passed", amountPence, yesRequired, yes, no, closesAt: now,
-      limits: data.limits, exceptionReason: data.limits.exception ? label(proposal.exceptionReason ?? "") : undefined,
+      ...decision,
       ballotVisibility: "anonymous", loanPence, loanTerms, loanPlan: loanPence === undefined ? undefined : loanPlan, meeting,
     });
-    await ctx.db.patch("fundClaims", id, { voteId, publicSummary: summary, publicAt: now });
+    if (existing) {
+      const reason = "The family made a new decision at a meeting. Earlier ballots were kept with this proposal.";
+      if (existing.status === "open" || existing.status === "held") {
+        await ctx.db.patch("fundVotes", existing._id, { status: "closed", holdReason: reason });
+      }
+      await audit(ctx, fundId, admin.userId, "voteReissued", existing._id, reason);
+    }
+    await ctx.db.patch("fundClaims", id, { voteId, publicSummary: summary, publicAt: claim.publicAt ?? now });
     const recorded = await ctx.db.get("fundVotes", voteId);
     if (!recorded) throw new ConvexError("Meeting decision unavailable.");
     await auditOnBehalf(ctx, fundId, admin.userId, "meetingApprovalRecorded", id, claim.claimantId,
@@ -284,8 +307,8 @@ export const retryReservation = mutation({
     const claim = await ctx.db.get("fundClaims", id);
     const vote = claim?.voteId ? await ctx.db.get("fundVotes", claim.voteId) : null;
     if (claim?.fundId !== fundId || claim.status !== "paymentHold" || vote?.status !== "passed" || claim.payoutId) throw new ConvexError("Reservation unavailable.");
-    if (!actor || actor.userId === claim.claimantId || (!actor.roles.includes("treasurer") && !(vote.meeting && actor.roles.includes("administrator")))) {
-      throw new ConvexError("An independent treasurer or the meeting administrator must review this payment.");
+    if (!actor || actor.userId === claim.claimantId || (!actor.roles.includes("treasurer") && !actor.roles.includes("administrator"))) {
+      throw new ConvexError("An independent treasurer or administrator must review this payment.");
     }
     const now = Date.now();
     const blocker = await voteBlock(ctx, { ...claim, status: "voting" }, vote, now);
@@ -303,6 +326,7 @@ export const detail = query({
     amountPence: v.number(), ...visibleVoteCounts, yesRequired: v.number(), voters: v.number(),
     visibility: ballotVisibility, showPendingVoterNames: v.boolean(),
     meetingDay: v.optional(v.string()),
+    amountException: v.optional(v.object({ normalMaximum: v.number(), reason: v.string() })),
     closesAt: v.number(), version: v.number(), canVote: v.boolean(), agreementRequired: v.boolean(), ballot: v.union(v.null(), v.boolean()),
     holdReason: v.union(v.null(), v.string()), loanPence: v.optional(v.number()), loanTerms: v.optional(v.string()),
     loanPlan: v.optional(loanPlan),
@@ -327,6 +351,8 @@ export const detail = query({
       status: blocker ? "held" : vote.status, amountPence: vote.amountPence, ...voteCounts(vote), yesRequired: vote.yesRequired,
       visibility: vote.ballotVisibility ?? "anonymous", showPendingVoterNames: showsPendingVoterNames(vote),
       meetingDay: vote.meeting?.day,
+      amountException: vote.amountException && vote.exceptionReason
+        ? { normalMaximum: vote.limits.maximum, reason: vote.exceptionReason } : undefined,
       voters: vote.voters.length, closesAt: vote.closesAt, version: vote.limits.version, loanPence: vote.loanPence, loanTerms: vote.loanTerms,
       loanPlan: vote.loanPlan,
       spending: { uncommittedPence: vote.limits.availableCash, minimumReservePence: vote.limits.minimumReserve, exception: vote.limits.exception },

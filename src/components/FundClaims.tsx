@@ -33,7 +33,7 @@ export function FundClaims({ fundId, claimId, onList, onOpen, onReviewRules, onF
   const canManage = useQuery(api.fundMembership.canManage, claimId ? "skip" : { fundId });
   return (
     <section className="page-stack fund-claims" aria-labelledby="fund-claims-heading">
-      <PageHeader id="fund-claims-heading" title={claimId ? claim?.status === "draft" && claim.meetingAdmin ? "Prepare a claim for a member"
+      <PageHeader id="fund-claims-heading" title={claimId ? claim?.status === "draft" && claim.canEditOnBehalf ? "Prepare a claim for a member"
         : claim?.status === "draft" && claim.owner ? "Prepare your claim" : "Claim details" : "Claims"}
         description={claim ? <ClaimRequester {...claim} /> : !claimId && "Request help with an expense, follow a claim, or review a proposal for the fund."}
         action={claimId ? <button className="btn-secondary" type="button" onClick={onList}>Back to claims</button>
@@ -79,7 +79,7 @@ function StartMeetingClaim({ fundId, onOpen }: { fundId: Id<"funds">; onOpen: (i
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return <SectionCard title="Family meeting" bodyClassName="fund-card-body">
-    <p>Enter a claim for a member, then record the family’s decision and the treasurers’ payment checks from this account.</p>
+    <p>Open a submitted claim below to record a family decision or payment checks. You can also start a new claim for a member.</p>
     {!expanded ? <button type="button" className="btn-secondary" onClick={() => setExpanded(true)}>Start a claim on behalf of a member</button>
       : <form className="fund-form" onSubmit={(event) => {
         event.preventDefault();
@@ -101,7 +101,7 @@ function StartMeetingClaim({ fundId, onOpen }: { fundId: Id<"funds">; onOpen: (i
   </SectionCard>;
 }
 
-type ClaimScope = "mine" | "review" | "shared" | "meeting";
+type ClaimScope = "mine" | "review" | "shared" | "meeting" | "meetingDrafts";
 
 function ClaimLists({ fundId, onOpen, canManage }: { fundId: Id<"funds">; onOpen: (id: Id<"fundClaims">) => void; canManage: boolean }) {
   const canReview = useQuery(api.fundClaims.canReview, { fundId });
@@ -109,10 +109,10 @@ function ClaimLists({ fundId, onOpen, canManage }: { fundId: Id<"funds">; onOpen
   const [stage, setStage] = useState<ClaimStage>("active");
   const scopes: ClaimScope[] = [];
   if (canReview) scopes.push("review");
-  if (canManage) scopes.push("meeting");
+  if (canManage) scopes.push("meeting", "meetingDrafts");
   scopes.push("mine", "shared");
   const view = scope && scopes.includes(scope) ? scope : canReview ? "review" : canManage ? "meeting" : "mine";
-  const names = { mine: "My claims", review: "Treasurer review", shared: "Shared with the fund", meeting: "Meeting claims" };
+  const names = { mine: "My claims", review: "Treasurer review", shared: "Shared with the fund", meeting: "For family meetings", meetingDrafts: "Meeting drafts" };
   const filters: { value: ClaimStage; label: string }[] = [
     { value: "active", label: "Active" },
     { value: "awaitingPayment", label: "Awaiting payment" },
@@ -124,7 +124,8 @@ function ClaimLists({ fundId, onOpen, canManage }: { fundId: Id<"funds">; onOpen
     mine: "Follow your request from draft to payment. A treasurer checks the details before members receive a proposal.",
     review: "Check the evidence and limits in the fund rules, then put an eligible amount to members for a vote.",
     shared: "See proposals shared with members, cast any vote you’re eligible for, and look up past decisions.",
-    meeting: "Resume an in-person claim or check who recorded its decision and payment.",
+    meeting: "Open a submitted claim to record what the family decided and what the treasurers did.",
+    meetingDrafts: "Continue claims an administrator started for a member.",
   };
   return <>
     <div className="fund-claim-filters">
@@ -133,10 +134,10 @@ function ClaimLists({ fundId, onOpen, canManage }: { fundId: Id<"funds">; onOpen
           onClick={() => { setScope(option); setStage("active"); }}>{names[option]}</button>)}
       </div>
       <p>{guidance[view]}</p>
-      <div className="fund-filter-row" role="group" aria-label="Claim status">
+      {view !== "meetingDrafts" && <div className="fund-filter-row" role="group" aria-label="Claim status">
         {filters.map(({ value, label }) => <button key={value} type="button" aria-pressed={stage === value}
           onClick={() => setStage(value)}>{label}</button>)}
-      </div>
+      </div>}
     </div>
     {view === "shared" ? <SharedClaimList fundId={fundId} stage={stage} onOpen={onOpen} />
       : <ClaimList fundId={fundId} view={view} stage={stage} onOpen={onOpen} />}
@@ -237,7 +238,7 @@ function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; cl
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawError, setWithdrawError] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
-  const editing = (claim.owner || claim.meetingAdmin) && (claim.status === "draft" || claim.status === "needsInformation");
+  const editing = (claim.owner || claim.canEditOnBehalf) && (claim.status === "draft" || claim.status === "needsInformation");
   return (
     <>
       {!claim.owner && claim.submittedAt && <TreasurerLimitPreview fundId={fundId} id={claim.id} status={claim.status} />}
@@ -248,7 +249,7 @@ function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; cl
       {claim.owner && claim.submittedAt && <details className="fund-inline-guide">
         <summary>Who can see my name?</summary>
         <p>{claim.shareRequesterName ? "Active members can see your name alongside any proposal shared for this claim."
-          : "Your name is visible to treasurers. You can share it with members who can see the proposal."}</p>
+          : "Your name is visible to fund administrators and treasurers. You can share it with members who can see the proposal."}</p>
         <FundForm label={claim.shareRequesterName ? "Hide my name from members" : "Share my name with members"}
           submit={() => setNameSharing({ ...ref, shareRequesterName: !claim.shareRequesterName })} />
       </details>}
@@ -393,24 +394,24 @@ function SubmitClaim({ claim, fundId, onReviewRules }: { claim: Claim; fundId: I
     <SectionCard title="Submit for review" subtitle="Step 3 of 3" bodyClassName="fund-card-body fund-form">
       {!detailsReady && <p>Complete and save the expense details. The amount requested must be within the total expense.</p>}
       {!evidenceReady && <p>Add an estimate, invoice or receipt in Supporting evidence.</p>}
-      <p>{claim.meetingAdmin
+      <p>{claim.canEditOnBehalf
         ? "Confirm the member has reviewed what you’re submitting. Their claim details and receipts are available to them, the treasurers and fund administrators."
-        : "You and the treasurers can open the full description and evidence. If a proposal is shared for a vote, active fund members will see your name and a short summary. Assigned voters can see any copies the treasurer prepares for them."}</p>
+        : "You, the fund administrators and the treasurers can open the full description and evidence. If a proposal is shared for a vote, active fund members will see your name and a short summary. Assigned voters can see evidence prepared for them."}</p>
       <p>Remove account numbers and any personal information the treasurer doesn’t need.</p>
-      {!claim.meetingAdmin && consent?.needsAgreement && <button type="button" className="btn-secondary" onClick={onReviewRules}>Review and agree to the fund rules</button>}
-      {claim.meetingAdmin && <p>The member needs to have agreed to the current fund rules in their own account.</p>}
-      {!claim.meetingAdmin && consent && !consent.activeId && <p>The fund must publish its rules before you can submit a claim.</p>}
+      {!claim.canEditOnBehalf && consent?.needsAgreement && <button type="button" className="btn-secondary" onClick={onReviewRules}>Review and agree to the fund rules</button>}
+      {claim.canEditOnBehalf && <p>The member needs to have agreed to the current fund rules in their own account.</p>}
+      {!claim.canEditOnBehalf && consent && !consent.activeId && <p>The fund must publish its rules before you can submit a claim.</p>}
       {dirty && <p>Save your changes before submitting.</p>}
       <label className="claim-checkbox"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-        {claim.meetingAdmin ? "The member has agreed to these claim details and who can see them." : "I’ve reviewed what I’m sharing and who can see it."}</label>
-      <button type="button" className="btn-primary" disabled={(!claim.meetingAdmin && (!consent?.activeId || consent.needsAgreement)) || !detailsReady || !evidenceReady || !confirmed || dirty || busy}
+        {claim.canEditOnBehalf ? "The member has agreed to these claim details and who can see them." : "I’ve reviewed what I’m sharing and who can see it."}</label>
+      <button type="button" className="btn-primary" disabled={(!claim.canEditOnBehalf && (!consent?.activeId || consent.needsAgreement)) || !detailsReady || !evidenceReady || !confirmed || dirty || busy}
         onClick={() => {
           setBusy(true);
           setError("");
           void submit({ id: claim.id, fundId, revision: claim.revision, confirmedSharing: confirmed, shareRequesterName: claim.owner }).catch((reason: unknown) => {
             setError(errorMessage(reason, "Couldn’t submit your claim. Try again."));
           }).finally(() => setBusy(false));
-        }}>{busy ? "Submitting…" : claim.meetingAdmin ? "Submit on behalf of member" : "Submit claim"}</button>
+        }}>{busy ? "Submitting…" : claim.canEditOnBehalf ? "Submit on behalf of member" : "Submit claim"}</button>
       {error && <p role="alert">{error}</p>}
     </SectionCard>
   );
@@ -425,8 +426,8 @@ function ClaimEvidence({ claim, fundId }: { claim: Claim; fundId: Id<"funds"> })
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Id<"fundClaimEvidence"> | null>(null);
   const expenseCount = claim.evidence.filter((file) => file.purpose === undefined).length;
-  const canAttach = (claim.owner || claim.meetingAdmin) && (claim.status === "draft" || claim.status === "needsInformation") && expenseCount < claimEvidenceLimit;
-  const canRemove = (claim.owner || claim.meetingAdmin) && claim.status === "draft";
+  const canAttach = (claim.owner || claim.canEditOnBehalf) && (claim.status === "draft" || claim.status === "needsInformation") && expenseCount < claimEvidenceLimit;
+  const canRemove = (claim.owner || claim.canEditOnBehalf) && claim.status === "draft";
 
   async function attach(form: HTMLFormElement) {
     const file = new FormData(form).get("evidence");
@@ -445,7 +446,7 @@ function ClaimEvidence({ claim, fundId }: { claim: Claim; fundId: Id<"funds"> })
   }
 
   return (
-    <SectionCard title="Supporting evidence" subtitle={(claim.owner || claim.meetingAdmin) && claim.status === "draft" ? "Step 2 of 3" : undefined} bodyClassName="fund-card-body">
+    <SectionCard title="Supporting evidence" subtitle={(claim.owner || claim.canEditOnBehalf) && claim.status === "draft" ? "Step 2 of 3" : undefined} bodyClassName="fund-card-body">
       {canAttach && (
         <form className="fund-form" onSubmit={(event) => { event.preventDefault(); void attach(event.currentTarget); }}>
           <label>Estimate, invoice or receipt<input type="file" name="evidence" accept=".pdf,.jpeg,.jpg,.png" required
@@ -519,11 +520,11 @@ function ClaimMessages({ fundId, claim, busy, onBusyChange }: { fundId: Id<"fund
   const send = useMutation(api.fundClaims.sendMessage);
   const pendingEdits = useManualFormPending();
   const [error, setError] = useState("");
-  const needsSave = (claim.owner || claim.meetingAdmin) && claim.status === "needsInformation" && pendingEdits;
+  const needsSave = (claim.owner || claim.canEditOnBehalf) && claim.status === "needsInformation" && pendingEdits;
   const privateDraft = claim.status === "draft" && !claim.sharedWithTreasurers;
   const action = claim.owner && privateDraft ? { kind: "help", label: "Ask a treasurer for help" } as const
     : !claim.owner && claim.status === "submitted" ? { kind: "request", label: "Request more information" } as const
-    : ((claim.owner || claim.meetingAdmin) && claim.status === "needsInformation") || (claim.status === "draft" && claim.sharedWithTreasurers)
+    : ((claim.owner || claim.canEditOnBehalf) && claim.status === "needsInformation") || (claim.status === "draft" && claim.sharedWithTreasurers)
       ? { kind: "reply", label: "Send reply" } as const : null;
 
   if (!action && !results.length) return null;

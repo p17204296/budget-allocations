@@ -5,6 +5,7 @@ import type { PayoutReviewMode } from "../fundDecisionValidators";
 import { constitutionConsent, fundMemberDisplayName } from "./constitutionConsent";
 import { activeFundMembersWithRole, getActiveFundMembership } from "./fundAccess";
 import { showsPendingVoterNames } from "./fundVoting";
+import { canRecordMeeting } from "./claimAccess";
 
 type Member = Doc<"fundMemberships">;
 const nameLimit = 4;
@@ -29,10 +30,6 @@ async function forTreasurers(ctx: QueryCtx, viewer: Member, claim: Doc<"fundClai
     return actionFor(ctx, viewer, "assignTreasurer", admins.map(({ userId }) => userId), viewer.roles.includes("administrator"));
   }
   return actionFor(ctx, viewer, kind, available, meetingRecorder || (viewer.roles.includes("treasurer") && !excluded.has(viewer.userId)));
-}
-
-function canRecordMeeting(viewer: Member, claim: Doc<"fundClaims">) {
-  return Boolean(claim.openedOnBehalfBy && viewer.userId !== claim.claimantId && viewer.roles.includes("administrator"));
 }
 
 async function forVote(ctx: QueryCtx, viewer: Member, vote: Doc<"fundVotes">, now: number): Promise<ClaimNextStep> {
@@ -68,14 +65,15 @@ async function forPayment(ctx: QueryCtx, viewer: Member, claim: Doc<"fundClaims"
   const sender = senderId && await getActiveFundMembership(ctx, senderId, claim.fundId);
   const eligibleSender = sender && sender.roles.includes("treasurer") && sender.userId !== claim.claimantId ? sender : null;
   if (state === "prepared") {
-    return eligibleSender ? forTreasurers(ctx, viewer, claim, "approveTransfer", [senderId], 1, meetingRecorder) : forTreasurers(ctx, viewer, claim, "resetPayment");
+    return eligibleSender ? forTreasurers(ctx, viewer, claim, "approveTransfer", [senderId], 1, meetingRecorder)
+      : forTreasurers(ctx, viewer, claim, "resetPayment", [], 1, meetingRecorder);
   }
   if (state === "authorised" || state === "uncertain") {
     const kind = state === "authorised" ? "recordTransfer" : "recoverTransfer";
     if (eligibleSender) {
       return actionFor(ctx, viewer, kind, [eligibleSender.userId], meetingRecorder || viewer.userId === eligibleSender.userId);
     }
-    return forTreasurers(ctx, viewer, claim, state === "authorised" ? "checkBank" : kind);
+    return forTreasurers(ctx, viewer, claim, state === "authorised" ? "checkBank" : kind, [], 1, meetingRecorder);
   }
 }
 
@@ -87,18 +85,21 @@ export async function claimNextStep(ctx: QueryCtx, viewer: Member, claim: Doc<"f
     case "draft":
     case "needsInformation": {
       const identify = owner || viewer.roles.includes("treasurer") || claim.shareRequesterName;
-      return actionFor(ctx, viewer, claim.status === "draft" ? "submit" : "reply", identify ? [claim.claimantId] : [], owner || meetingRecorder);
+      return actionFor(ctx, viewer, claim.status === "draft" ? "submit" : "reply", identify ? [claim.claimantId] : [],
+        owner || Boolean(claim.openedOnBehalfBy && viewer.roles.includes("administrator")));
     }
     case "submitted": {
-      if (claim.openedOnBehalfBy && !claim.voteId) {
+      if ((meetingRecorder || claim.openedOnBehalfBy) && !claim.voteId) {
         const admins = await activeFundMembersWithRole(ctx, claim.fundId, "administrator", nameLimit + 1);
         return actionFor(ctx, viewer, "recordMeetingApproval", admins.filter(({ userId }) => userId !== claim.claimantId).map(({ userId }) => userId), meetingRecorder);
       }
       return forTreasurers(ctx, viewer, claim, "review");
     }
     case "voting": return vote && !voteOnHold && vote.status === "open"
-      ? forVote(ctx, viewer, vote, now) : forTreasurers(ctx, viewer, claim, "resolveVote");
-    case "paymentHold": return forTreasurers(ctx, viewer, claim, "retryPayment", [], 1, Boolean(vote?.meeting && meetingRecorder));
+      ? forVote(ctx, viewer, vote, now) : meetingRecorder && !viewer.roles.includes("treasurer")
+        ? actionFor(ctx, viewer, "recordMeetingApproval", [viewer.userId], true)
+        : forTreasurers(ctx, viewer, claim, "resolveVote");
+    case "paymentHold": return forTreasurers(ctx, viewer, claim, "retryPayment", [], 1, meetingRecorder);
     case "approved": return payment ? forPayment(ctx, viewer, claim, payment) : undefined;
   }
 }

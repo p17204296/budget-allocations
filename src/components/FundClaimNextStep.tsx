@@ -45,6 +45,7 @@ export function FundClaimNextStep({ step, paymentReviewMode, meetingRecorder, on
         {" "}The proposal needs {step.yesRequired} yes {step.yesRequired === 1 ? "vote" : "votes"} to pass.</p>
       {step.reviewRules && <button className="btn-primary" type="button" onClick={onReviewRules}>Agree to the rules to vote</button>}
       {step.canVote && <a className="btn-primary" href="#claim-vote">Review proposal and vote</a>}
+      {meetingRecorder && <a className="btn-secondary" href="#claim-meeting-approval">Record a family meeting decision</a>}
     </div>;
   }
   const action = actions[step.kind];

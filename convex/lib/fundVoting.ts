@@ -10,6 +10,15 @@ export function showsPendingVoterNames(vote: Doc<"fundVotes">) {
   return vote.ballotVisibility === "named" && vote.showPendingVoterNames === true;
 }
 
+export function approvedLimit(limits: Doc<"fundVotes">["limits"], vote: Doc<"fundVotes">) {
+  if (limits.exception && !vote.limits.exception) return 0;
+  const unanimous = vote.voters.length > 0 && vote.yesRequired === vote.voters.length &&
+    vote.yes === vote.voters.length && vote.no === 0;
+  if (vote.amountException && !unanimous) return 0;
+  const maximum = vote.amountException ? limits.exceptionMaximum ?? 0 : limits.maximum;
+  return Math.min(vote.amountPence, maximum);
+}
+
 export async function voteBlock(ctx: QueryCtx, claim: Doc<"fundClaims">, vote: Doc<"fundVotes">, now: number) {
   if (claim.voteId !== vote._id || claim.revision !== vote.claimRevision || claim.status !== "voting") return "The claim changed after this vote opened.";
   const [current, original, currentConsent, claimant, ...voters] = await Promise.all([
@@ -36,8 +45,7 @@ export async function reserveVote(ctx: MutationCtx, claim: Doc<"fundClaims">, vo
   const existing = await ctx.db.query("fundPayouts").withIndex("by_vote", (q) => q.eq("voteId", vote._id)).unique();
   if (existing) return;
   const review = await evaluateClaim(ctx, claim, now);
-  if (!review?.account || review.limits.maximum < vote.amountPence ||
-      (review.limits.exception && !vote.limits.exception)) {
+  if (!review?.account || approvedLimit(review.limits, vote) < vote.amountPence) {
     const holdReason = review?.limits.reasons[0] ?? "The approved amount no longer fits the current rules or available cash.";
     await ctx.db.patch("fundClaims", claim._id, { status: "paymentHold", holdReason });
     await audit(ctx, claim.fundId, undefined, "reservationHeld", vote._id, holdReason);

@@ -24,7 +24,8 @@ export function FundImpact({ available, amount, reserve, recorded, snapshot = fa
 export function FundClaimGuidance({ limits, requested, draft = false, onUseMaximum }: {
   limits: Limits; requested?: number; draft?: boolean; onUseMaximum?: () => void;
 }) {
-  const blocked = limits.reasons.length > 0;
+  const exceptionMaximum = limits.exceptionMaximum ?? 0;
+  const blocked = limits.reasons.length > 0 && exceptionMaximum === 0;
   const above = requested !== undefined && requested > limits.maximum;
   const requirement = limits.exception ? "unanimous" : requested && !above && limits.votingThresholds
     ? voteRequirement(requested, false, limits.votingThresholds) : null;
@@ -42,11 +43,12 @@ export function FundClaimGuidance({ limits, requested, draft = false, onUseMaxim
       </div>
     </div>
     <dl className="fund-rule-totals">
-      <div><dt>{draft ? "You can request up to" : "Maximum payout for this claim"}</dt><dd>{pounds(limits.maximum)}</dd></div>
+      <div><dt>Usual limit for this claim</dt><dd>{pounds(limits.maximum)}</dd></div>
       <div><dt>{draft ? "Your request" : "Member requested"}</dt><dd>{requested ? pounds(requested) : "Enter an amount"}</dd></div>
     </dl>
     {blocked && <ul className="fund-rule-reasons">{limits.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
     {!blocked && above && <p>{pounds(requested - limits.maximum)} above the limit. {draft ? "You can lower your request." : "You can propose a smaller payout."}</p>}
+    {above && exceptionMaximum > limits.maximum && <p>The family can consider a one-off exception up to {pounds(exceptionMaximum)} if every eligible voter agrees.</p>}
     {onUseMaximum && limits.maximum > 0 && (!requested || above) &&
       <button className="btn-secondary" type="button" onClick={onUseMaximum}>Use {pounds(limits.maximum)}</button>}
     {!blocked && requirement && <p>{requirement === "unanimous" ? "Every eligible voter must vote yes."
