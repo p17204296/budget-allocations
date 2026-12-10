@@ -1,6 +1,6 @@
 import { SaveForm } from "./SaveForm";
 import { useFloatingSave } from "./FloatingSave";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { ConvexError } from "convex/values";
@@ -14,6 +14,7 @@ function errorMessage(error: unknown, fallback: string) {
 }
 
 function DisplayNameCard({ name }: { name: string }) {
+  const errorId = useId();
   const updateName = useMutation(api.settings.updateName);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState({ name, revision: 0 });
@@ -38,9 +39,10 @@ function DisplayNameCard({ name }: { name: string }) {
         }).finally(() => setSaving(false));
       }}>
       <label><span>Your display name</span><input name="name" className="form-input" autoComplete="nickname"
-        maxLength={80} defaultValue={saved.name} /></label>
+        maxLength={80} defaultValue={saved.name} aria-invalid={Boolean(error)}
+        aria-describedby={error ? errorId : undefined} onChange={() => setError("")} /></label>
       <button type="submit" className="btn-primary" disabled={saving}>{saving ? "Saving…" : "Save display name"}</button>
-      {error && <p role="alert">{error}</p>}
+      {error && <p id={errorId} role="alert">{error}</p>}
     </SaveForm>
   </Card>;
 }

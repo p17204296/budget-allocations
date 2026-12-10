@@ -93,9 +93,10 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
     <p><strong>{vote.yes === undefined ? `${vote.votesCast} of ${vote.voters} votes cast` : `${vote.yes} yes · ${vote.no} no`}</strong>. {vote.yesRequired} of {vote.voters} eligible voters must vote yes{vote.spending.exception ? " to approve this exception" : ""}.</p>
     {!vote.meetingDay && <p>Closes {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }).format(vote.closesAt)} London time</p>}
     {vote.meetingDay ? <p><strong>Family meeting decision.</strong> The administrator recorded the vote totals from the meeting on {vote.meetingDay}.</p>
-      : vote.visibility === "named" ? <p><strong>Named vote.</strong> {vote.showPendingVoterNames
-      ? "Fund members can see who still needs to vote. The yes and no totals and each voter’s choice are shown after voting closes."
-      : "Fund members can see each voter’s name and choice after voting closes."}</p>
+      : vote.visibility === "named" ? <p><strong>Named vote.</strong> {vote.canSeeNamedBallots
+        ? vote.showPendingVoterNames ? "You can see who still needs to vote and see choices once voting closes."
+          : "You can see each voter’s name and choice after voting closes."
+        : "Only the requester, fund administrators and treasurers can see voter names on this private claim."}</p>
       : <p><strong>Anonymous vote.</strong> Fund members see the totals. You can see your own choice.</p>}
     {vote.holdReason && <p>{vote.holdReason}</p>}
     {vote.agreementRequired && <p>Read and agree to the current fund rules before voting.</p>}
@@ -111,7 +112,7 @@ function VotePanel({ fundId, vote, manage }: FundRef & { vote: Decision; manage:
       <button className="btn-secondary" type="button" disabled={busy} onClick={() => void ballot(false)}>Vote no</button>
     </div>}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
-    {!vote.meetingDay && vote.visibility === "named" && vote.status !== "open" && vote.status !== "held" && <NamedBallots key={vote.voteId} {...args} />}
+    {!vote.meetingDay && vote.canSeeNamedBallots && vote.status !== "open" && vote.status !== "held" && <NamedBallots key={vote.voteId} {...args} />}
     {manage && (vote.status === "open" || vote.status === "held") && <details><summary>Resolve this proposal</summary>
       <FundForm label="Record resolution" submit={(data) => resolve({ ...args, reason: field(data, "reason"), reopenReview: field(data, "result") === "review" })}>
         <label>Resolution<select className="form-input" name="result"><option value="review">Close and return to review</option><option value="decline">Close and decline</option></select></label>
@@ -181,7 +182,7 @@ function ManageDecision({ fundId, id, claim, vote, treasurer }: ClaimRef & { cla
       setSupportType("");
     }}>
       <p>{meeting ? "Enter the totals from the meeting. Count only eligible members who have agreed to the fund rules. The claimant sits out."
-        : `This proposal will use ${visibility === "named" ? "named voting. Members can see who still needs to vote and see choices once voting closes." : "anonymous voting."}`}</p>
+        : `This proposal will use ${visibility === "named" ? "named voting. Who can see names depends on whether the requester shares their name." : "anonymous voting."}`}</p>
       {meeting && vote && <p>This records a fresh decision and keeps the previous proposal and its ballots in the vote history.</p>}
       <label>Total support proposed (£)<input className="form-input" name="pounds" type="text" inputMode="decimal"
         placeholder={`Up to ${pounds(proposedMaximum)}`} required /></label>
@@ -255,7 +256,7 @@ function VoteHistory({ fundId, id, currentVoteId }: ClaimRef & { currentVoteId?:
       <strong>{formatConstitutionDate(vote.at)} · {voteLabels[vote.status]} · {pounds(vote.amountPence)}</strong>
       <p>Version {vote.version} · {vote.yes === undefined ? `${vote.votesCast} votes cast` : `${vote.yes} yes, ${vote.no} no`} · {vote.yesRequired} of {vote.voterCount} required</p>
       {vote.reason && <p>{vote.reason}</p>}
-      {vote.id !== currentVoteId && vote.visibility === "named" && vote.status !== "open" && vote.status !== "held" &&
+      {vote.id !== currentVoteId && vote.canSeeNamedBallots && vote.status !== "open" && vote.status !== "held" &&
         <NamedBallots fundId={fundId} voteId={vote.id} />}
     </li>)}</ul>
     {votes.status === "CanLoadMore" && <button type="button" className="btn-secondary" onClick={() => votes.loadMore(8)}>Earlier proposals</button>}
@@ -322,11 +323,12 @@ function PayoutActions({ args, payout, maxMb, canPrepare, meetingClaim }: { args
   const ref = { fundId: args.fundId, payoutId: payout.id };
   const payoutPence = payout.actualPence ?? payout.amountPence;
   const solo = payout.reviewMode === "oneTreasurer";
-  const meeting = payout.meetingRecorder && (!payout.canAct || (meetingChoice ?? meetingClaim));
+  const awaitingConfirmation = payout.state === "sent" || (payout.state === "uncertain" && Boolean(payout.proofId));
+  const meeting = payout.meetingRecorder && (!payout.canAct || (meetingChoice ?? (meetingClaim || (awaitingConfirmation && !payout.canVerify))));
   const selectedSender = meetingSender ?? (payout.state === "prepared" ? payout.senderMembershipId : undefined);
   const canRecordTransfer = ((payout.state === "authorised" || payout.state === "uncertain") &&
     (payout.isSender || (meeting && (payout.senderMembershipId || payout.state === "uncertain")))) || payout.canRecover;
-  const canConfirmTransfer = (payout.state === "sent" || (payout.state === "uncertain" && payout.proofId)) && (payout.canVerify || meeting);
+  const canConfirmTransfer = awaitingConfirmation && (payout.canVerify || meeting);
   const canPrepareNow = canPrepare && (payout.state === "reserved" || (payout.state === "prepared" && meeting));
   const pendingTransfer = payout.state !== "paid" && payout.state !== "released";
   function onBehalfOf(member: Id<"fundMemberships"> | undefined) {
@@ -346,7 +348,8 @@ function PayoutActions({ args, payout, maxMb, canPrepare, meetingClaim }: { args
       <p><strong>The approved amount was {pounds(payout.amountPence)}.</strong> The treasurer checking the transfer must explain the difference.</p>}
     {payout.state === "authorised" && !payout.isSender && <p>The treasurer who prepared this payment can now send it from the bank.</p>}
     {payout.state === "sent" && !canConfirmTransfer && <p>{solo ? "A treasurer" : "A second treasurer"} will check the payment evidence against the bank before the claim shows as paid.</p>}
-    {pendingTransfer && payout.meetingRecorder && payout.canAct && <button className="btn-secondary" type="button" onClick={() => setMeetingChoice(!meeting)}>
+    {pendingTransfer && payout.meetingRecorder && payout.canAct && <button id={awaitingConfirmation && !canConfirmTransfer ? "claim-confirm-payment" : undefined}
+      className="btn-secondary" type="button" onClick={() => setMeetingChoice(!meeting)}>
       {meeting ? "Handle this payment as treasurer" : "Record payment steps on behalf of a treasurer"}
     </button>}
     {(payout.canAct || meeting) && <div key={meeting ? "meeting" : "direct"} className="fund-card-body">
@@ -447,7 +450,7 @@ function PayoutActions({ args, payout, maxMb, canPrepare, meetingClaim }: { args
         </FundForm>
       </details>}
       {canConfirmTransfer && <div id="claim-confirm-payment" tabIndex={-1} className="fund-confirm-payment">
-        {payout.recordedProof && <ClaimAttachment {...args} file={payout.recordedProof} />}
+        {payout.recordedProof && <ClaimAttachment key={payout.recordedProof.id} {...args} file={payout.recordedProof} />}
         <FundForm key={payout.transferRevision} label="Confirm payment and mark as paid" submit={async (data) => {
           const onBehalf = meeting ? meetingVerifier : undefined;
           if (meeting && !onBehalf) throw new Error("Choose the treasurer who checked the completed payment.");

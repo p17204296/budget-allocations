@@ -11,6 +11,7 @@ import { canVerifyPayout, defaultPayoutReviewMode, readPayoutReviewMode } from "
 import { auditOnBehalf } from "./lib/meetingAudit";
 import { canRecordMeeting } from "./lib/claimAccess";
 import { approvedLimit } from "./lib/fundVoting";
+import { archivePayoutMeetingActivity } from "./lib/claimProgress";
 
 const fundRef = { fundId: v.id("funds") };
 const payoutRef = { ...fundRef, payoutId: v.id("fundPayouts") };
@@ -100,7 +101,7 @@ export const detail = query({
     return {
       id: payout._id, state: payout.state, amountPence: payout.amountPence, actualPence: payout.actualPence,
       reviewMode, canVerify: !owner && isTreasurer && canVerifyPayout(reviewMode, payout, actor.userId),
-      meetingRecorder, senderMembershipId: meetingRecorder && sender ? sender._id : undefined,
+      meetingRecorder, senderMembershipId: meetingRecorder && sender && sender.roles.includes("treasurer") ? sender._id : undefined,
       loanPence: loan?.fundId === fundId ? loan.principalPence : undefined,
       transferDay: payout.transferDay, payee: isTreasurer || meetingRecorder ? payout.payee : undefined,
       bankReference: isTreasurer || meetingRecorder ? payout.bankReference : undefined, proofId: payout.proofId,
@@ -230,6 +231,7 @@ export const resolveNoTransfer = mutation({
     if (attempt !== reviewedAttempt || (payout.transferRevision ?? 0) !== reviewedRevision) {
       throw new ConvexError("The transfer changed. Review the current attempt and check the bank again before reopening it.");
     }
+    await archivePayoutMeetingActivity(ctx, payout);
     await ctx.db.patch("fundPayouts", payoutId, { state: "reserved", senderId: undefined, authorisedBy: undefined, authorisedOnBehalfOf: undefined,
       payee: undefined, transferDay: undefined, bankReference: undefined, bankReferenceKey: undefined,
       bankTransactionId: undefined, transferProofDigest: undefined,
@@ -251,9 +253,8 @@ async function requireDistinctTransfer(ctx: MutationCtx, payout: Doc<"fundPayout
   const [sameTransaction, sameProof, legacy] = await Promise.all([
     transactionId ? ctx.db.query("fundPayouts").withIndex("by_fund_and_bank_transaction", (q) =>
       q.eq("fundId", fundId).eq("bankTransactionId", transactionId)).filter((q) => q.neq(q.field("_id"), payout._id)).first() : null,
-    ctx.db.query("fundPayouts").withIndex("by_fund_and_transfer_proof", (q) => transactionId
-      ? q.eq("fundId", fundId).eq("transferProofDigest", digest).eq("bankTransactionId", undefined)
-      : q.eq("fundId", fundId).eq("transferProofDigest", digest)).filter((q) => q.neq(q.field("_id"), payout._id)).first(),
+    ctx.db.query("fundPayouts").withIndex("by_fund_and_transfer_proof", (q) =>
+      q.eq("fundId", fundId).eq("transferProofDigest", digest)).filter((q) => q.neq(q.field("_id"), payout._id)).first(),
     ctx.db.query("fundPayouts").withIndex("by_fund_and_bank_reference", (q) =>
       q.eq("fundId", fundId).eq("bankReferenceKey", bankReferenceKey(reference))).first(),
   ]);

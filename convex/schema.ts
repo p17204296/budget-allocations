@@ -9,7 +9,7 @@ import { fundRole, inviteDelivery, membershipStatus, paymentVisibility } from ".
 import { agreementDeliveryStatus } from "./agreementValidators";
 import { constitutionDraftFields } from "./constitutionValidators";
 import { constitutionRules } from "./constitutionRules";
-import { claimDetails, claimEvidenceType, claimMessageKind, claimStatus } from "./claimValidators";
+import { claimDetails, claimEvidenceType, claimMessageKind, claimStatus, meetingPayoutAction } from "./claimValidators";
 import { ballotVisibility, decisionLimits, loanPlan, payoutReviewMode, payoutStatus, voteStatus } from "./fundDecisionValidators";
 
 const applicationTables = {
@@ -133,10 +133,15 @@ const applicationTables = {
     .index("by_fund_and_email", ["fundId", "email"]),
   fundInviteCodeLimits: defineTable({
     email: v.string(),
+    userId: v.optional(v.id("users")),
     windowStartedAt: v.number(),
     requests: v.number(),
     lastRequestAt: v.number(),
-  }).index("by_email", ["email"]),
+  }).index("by_email_and_user", ["email", "userId"]).index("by_user", ["userId"]),
+  fundInviteDashboardChallenges: defineTable({
+    inviteId: v.id("fundInvites"), userId: v.id("users"), digest: v.string(), salt: v.string(),
+    expiresAt: v.number(), attempts: v.number(),
+  }).index("by_invite_and_user", ["inviteId", "userId"]),
   constitutionVersions: defineTable({
     fundId: v.id("funds"),
     version: v.number(),
@@ -238,9 +243,12 @@ const applicationTables = {
   }).index("by_vote", ["voteId"]).index("by_event", ["eventId"])
     .index("by_fund_and_bank_reference", ["fundId", "bankReferenceKey"])
     .index("by_fund_and_bank_transaction", ["fundId", "bankTransactionId"])
-    .index("by_fund_and_transfer_proof", ["fundId", "transferProofDigest", "bankTransactionId"])
+    .index("by_fund_and_transfer_proof", ["fundId", "transferProofDigest"])
     .index("by_claimant_and_active", ["fundId", "claimantId", "active"])
     .index("by_claimant_and_settled_day", ["fundId", "claimantId", "settledDay"]),
+  fundPayoutMeetingHistory: defineTable({
+    claimId: v.id("fundClaims"), attempt: v.number(), action: meetingPayoutAction, actor: v.id("users"), subject: v.id("users"),
+  }).index("by_claim", ["claimId"]),
   fundLoans: defineTable({
     fundId: v.id("funds"), payoutId: v.id("fundPayouts"), borrowerId: v.id("users"), principalPence: v.number(),
     outstandingPence: v.number(), terms: v.string(), plan: v.optional(loanPlan),

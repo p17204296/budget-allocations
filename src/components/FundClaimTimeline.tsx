@@ -127,7 +127,8 @@ export function FundClaimTimeline({ status, progress, owner, helpRequested = fal
     {progress.meetingActivity?.length ? <details className="fund-document-disclosure" open={status === "paid" || progress.meetingActivity.length === 1 || undefined}>
       <summary>Recorded on behalf of others</summary>
       <ul className="fund-admin-list">
-        {progress.meetingActivity.map(({ action, recorder, subject }) => <li key={action}>
+        {progress.meetingActivity.map(({ action, recorder, subject, archivedId, earlierAttempt }) => <li key={archivedId ?? action}>
+          {earlierAttempt !== undefined && <p>Earlier transfer attempt {earlierAttempt}</p>}
           <p><strong>{recorder}</strong> {meetingActionLabels[action]} on behalf of <strong>{subject}</strong>.</p>
         </li>)}
       </ul>

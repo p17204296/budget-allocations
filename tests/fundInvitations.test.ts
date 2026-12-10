@@ -112,7 +112,7 @@ describe("fund invitations", () => {
       fundId, publishedBy: bootstrap.userId, summary: "Test Fund rules", text: "Synthetic rules for the invitation.",
       effectiveAt: Date.now(), approvalReference: "Test family approval",
     });
-    expect((await invitee.query(api.fundInvitations.pending, { paginationOpts })).page).toEqual([{ id: invitationId }]);
+    expect((await invitee.query(api.fundInvitations.pending, { paginationOpts })).page).toMatchObject([{ id: invitationId, expiresAt: expect.any(Number) }]);
     for (const reader of [t, admin, other, guest]) {
       expect((await reader.query(api.fundInvitations.pending, { paginationOpts })).page).toEqual([]);
       expect(await reader.query(api.fundInvitations.status, invite)).toEqual({ kind: "unavailable" });
@@ -147,7 +147,24 @@ describe("fund invitations", () => {
     expect((await admin.query(api.fundInvitations.list, { fundId, paginationOpts })).page[0]).toMatchObject({ declined: true, used: false });
     expect(await invitee.query(api.workspaces.getFundHome, { fundId })).toBeNull();
     const next = await send();
-    expect((await invitee.query(api.fundInvitations.pending, { paginationOpts })).page).toEqual([{ id: await inviteId(next) }]);
+    expect((await invitee.query(api.fundInvitations.pending, { paginationOpts })).page).toMatchObject([{ id: await inviteId(next) }]);
+  });
+
+  it("keeps dashboard challenges and quotas separate from other accounts and the emailed link", async () => {
+    const { invitee, duplicate, send, requestCode, inviteId } = await setup();
+    const token = await send();
+    const invitationId = await inviteId(token);
+    const linkCode = await requestCode(token);
+    const dashboardCode = await requestCode({ invitationId });
+    for (let index = 0; index < 5; index++) {
+      await duplicate.action(api.fundInviteEmail.requestCode, { invitationId });
+      vi.advanceTimersByTime(61_000);
+    }
+    await expect(duplicate.action(api.fundInviteEmail.requestCode, { invitationId })).rejects.toThrow(/Too many/);
+    expect(await invitee.query(api.fundInvitations.status, { token })).toMatchObject({ hasCode: true });
+    expect(await invitee.query(api.fundInvitations.status, { invitationId })).toMatchObject({ hasCode: true });
+    expect(await invitee.mutation(api.fundInvitations.verifyCode, { token, code: linkCode })).toBe("verified");
+    expect(await duplicate.mutation(api.fundInvitations.verifyCode, { invitationId, code: dashboardCode })).toBe("invalidCode");
   });
 
   it("limits code sends and failures, including across replacements", async () => {

@@ -18,7 +18,7 @@ vi.mock("convex/react", () => ({
   useAction: () => vi.fn(),
   usePaginatedQuery: (ref: FunctionReference<"query">) => ({
     results: getFunctionName(ref) === "workspaces:listFunds" && !account.invitee ? [fund]
-      : getFunctionName(ref) === "fundInvitations:pending" && account.invitee ? [{ id: "pending-invite" }] : [],
+      : getFunctionName(ref) === "fundInvitations:pending" && account.invitee ? [{ id: "pending-invite", expiresAt: Date.now() + 60_000 }] : [],
     status: "Exhausted",
     loadMore: () => undefined,
   }),

@@ -10,24 +10,25 @@ import { ConstitutionReview } from "./FundConstitution";
 import { ConfirmDialog } from "./ui";
 
 export function FundInvitationNotice({ onReview }: { onReview: (invitationId: Id<"fundInvites">) => void }) {
-  const [refreshKey, setRefreshKey] = useState(0);
-  const { results, status, loadMore } = usePaginatedQuery(api.fundInvitations.pending, { refreshKey }, { initialNumItems: 8 });
+  const [now, setNow] = useState(Date.now);
+  const { results, status, loadMore } = usePaginatedQuery(api.fundInvitations.pending, {}, { initialNumItems: 8 });
+  const active = results.filter(({ expiresAt }) => expiresAt > now);
   useEffect(() => {
-    const timer = window.setInterval(() => setRefreshKey((key) => key + 1), 60_000);
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (!results.length && status === "CanLoadMore") loadMore(8);
-  }, [loadMore, results.length, status]);
-  if (!results.length) return null;
+    if (!active.length && status === "CanLoadMore") loadMore(8);
+  }, [active.length, loadMore, status]);
+  if (!active.length) return null;
 
   return <aside className="constitution-reminder" aria-label="Pending family fund invitations">
     <div>
-      <strong>{results.length === 1 ? "You have a family fund invitation" : "You have family fund invitations"}</strong>
+      <strong>{active.length === 1 ? "You have a family fund invitation" : "You have family fund invitations"}</strong>
       <p>Review your invitation and verify your email to accept or decline.</p>
     </div>
     <div className="fund-admin-actions">
-      {results.map(({ id }) => <a key={id} className="btn-secondary" href={`/fund/invite/${id}`} onClick={(event) => {
+      {active.map(({ id }) => <a key={id} className="btn-secondary" href={`/fund/invite/${id}`} onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         onReview(id);

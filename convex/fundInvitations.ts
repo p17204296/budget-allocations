@@ -1,6 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import { inviteDelivery, inviteLookupValidator, inviteSourceArgs, paginated } from "./fundValidators";
 import { getFundAdministrator, getRegularUser, requireFundAdministrator } from "./lib/fundAccess";
 import { checkInviteAccess, inviteAccess, inviteLookup, inviteVerification, isInviteOpen } from "./lib/fundInviteAccess";
@@ -15,16 +16,28 @@ const maxCodeRequests = 5;
 const maxCodeAttempts = 5;
 const emptyPage = { page: [], isDone: true, continueCursor: "" };
 
-export async function recordCodeRequest(ctx: MutationCtx, email: string, now: number) {
-  const limit = await ctx.db.query("fundInviteCodeLimits").withIndex("by_email", (q) => q.eq("email", email)).unique();
+export async function recordCodeRequest(ctx: MutationCtx, email: string, now: number, userId?: Id<"users">) {
+  const limits = ctx.db.query("fundInviteCodeLimits");
+  const limit = userId
+    ? await limits.withIndex("by_user", (q) => q.eq("userId", userId)).unique()
+    : await limits.withIndex("by_email_and_user", (q) => q.eq("email", email).eq("userId", undefined)).unique();
   const inWindow = limit && now - limit.windowStartedAt < rateWindow;
   if (limit && (now - limit.lastRequestAt < minute || (inWindow && limit.requests >= maxCodeRequests))) return false;
   const next = {
     lastRequestAt: now, windowStartedAt: inWindow ? limit.windowStartedAt : now, requests: inWindow ? limit.requests + 1 : 1,
   };
   if (limit) await ctx.db.patch("fundInviteCodeLimits", limit._id, next);
-  else await ctx.db.insert("fundInviteCodeLimits", { email, ...next });
+  else await ctx.db.insert("fundInviteCodeLimits", { email, userId, ...next });
   return true;
+}
+
+function dashboardChallenge(ctx: QueryCtx, inviteId: Id<"fundInvites">, userId: Id<"users">) {
+  return ctx.db.query("fundInviteDashboardChallenges").withIndex("by_invite_and_user", (q) =>
+    q.eq("inviteId", inviteId).eq("userId", userId)).unique();
+}
+
+function activeCode(challenge: Doc<"fundInvites">["challenge"], userId: Id<"users">, now: number) {
+  return challenge?.userId === userId && challenge.expiresAt > now && challenge.attempts < maxCodeAttempts ? challenge : undefined;
 }
 
 export const status = query({
@@ -44,17 +57,18 @@ export const status = query({
     if (access.kind !== "eligible") return access;
     const { invite, fund, userId } = access;
     if (inviteVerification(invite, userId, now)) return { kind: "verified", fundName: fund.name } as const;
+    const dashboard = await dashboardChallenge(ctx, invite._id, userId);
+    const saved = activeCode(invite.challenge, userId, now);
     return {
       kind: "eligible",
-      hasCode: invite.challenge?.userId === userId && (Boolean(invite.challenge.salt) || Boolean(source.token)) &&
-        invite.challenge.expiresAt > now && invite.challenge.attempts < maxCodeAttempts,
+      hasCode: Boolean((saved && (saved.salt || source.token)) || (dashboard && activeCode(dashboard, userId, now))),
     } as const;
   },
 });
 
 export const pending = query({
   args: { paginationOpts: paginationOptsValidator, refreshKey: v.optional(v.number()) },
-  returns: paginated(v.object({ id: v.id("fundInvites") })),
+  returns: paginated(v.object({ id: v.id("fundInvites"), expiresAt: v.number() })),
   handler: async (ctx, { paginationOpts }) => {
     const user = await getRegularUser(ctx);
     if (!user?.email) return emptyPage;
@@ -64,7 +78,7 @@ export const pending = query({
       q.eq("email", email).eq("delivery", "sent").eq("revokedAt", undefined).eq("consumedAt", undefined).eq("declinedAt", undefined))
       .order("desc").paginate({ ...paginationOpts, maximumRowsRead: 16 });
     const page = await Promise.all(result.page.map(async (invite) =>
-      (await checkInviteAccess(ctx, invite, user, now)).kind === "eligible" ? { id: invite._id } : null));
+      (await checkInviteAccess(ctx, invite, user, now)).kind === "eligible" ? { id: invite._id, expiresAt: invite.expiresAt } : null));
     return { ...result, isDone: result.isDone || result.page.some((invite) => invite.expiresAt <= now), page: page.filter((invite) => invite !== null) };
   },
 });
@@ -182,11 +196,15 @@ export const prepareCode = internalMutation({
     const access = await inviteAccess(ctx, lookup, now);
     if (access.kind !== "eligible" || (access.invite.verification && access.invite.verification.expiresAt > now)) return "unavailable";
     const { invite, userId } = access;
-    if (!await recordCodeRequest(ctx, invite.email, now)) return "limited";
-    await ctx.db.patch("fundInvites", invite._id, {
-      challenge: { userId, digest: codeDigest, salt, expiresAt: Math.min(invite.expiresAt, now + codeLifetime), attempts: 0 },
-      verification: undefined,
-    });
+    // A dashboard email match doesn't prove mailbox ownership. Keep its challenge and quota account-scoped.
+    const fromDashboard = "invitationId" in lookup;
+    if (!await recordCodeRequest(ctx, invite.email, now, fromDashboard ? userId : undefined)) return "limited";
+    const challenge = { userId, digest: codeDigest, salt, expiresAt: Math.min(invite.expiresAt, now + codeLifetime), attempts: 0 };
+    if (fromDashboard) {
+      const current = await dashboardChallenge(ctx, invite._id, userId);
+      if (current) await ctx.db.patch("fundInviteDashboardChallenges", current._id, challenge);
+      else await ctx.db.insert("fundInviteDashboardChallenges", { inviteId: invite._id, ...challenge });
+    } else await ctx.db.patch("fundInvites", invite._id, { challenge, verification: undefined });
     return "ready";
   },
 });
@@ -199,7 +217,7 @@ export const codeRecipient = internalQuery({
     const access = await inviteAccess(ctx, lookup, now);
     if (access.kind !== "eligible") return null;
     const { invite, userId } = access;
-    const challenge = invite.challenge;
+    const challenge = "invitationId" in lookup ? await dashboardChallenge(ctx, invite._id, userId) : invite.challenge;
     return challenge?.userId === userId && challenge.digest === codeDigest && challenge.expiresAt > now ? invite.email : null;
   },
 });
@@ -214,17 +232,25 @@ export const verifyCode = mutation({
     const access = await inviteAccess(ctx, lookup, now);
     if (access.kind !== "eligible") return "unavailable";
     const { invite, userId } = access;
-    const challenge = invite.challenge;
-    if (!challenge || challenge.userId !== userId || challenge.expiresAt <= now || challenge.attempts >= maxCodeAttempts) return "invalidCode";
+    if (invite.verification && invite.verification.expiresAt > now) return "invalidCode";
+    const dashboard = await dashboardChallenge(ctx, invite._id, userId);
+    const dashboardCode = dashboard && activeCode(dashboard, userId, now) ? dashboard : undefined;
+    const emailCode = activeCode(invite.challenge, userId, now);
+    const usesDashboard = "invitationId" in lookup ? Boolean(dashboardCode) : !emailCode;
+    const challenge = usesDashboard ? dashboardCode : emailCode;
+    if (!challenge) return "invalidCode";
     const salt = challenge.salt ?? source.token;
     if (!salt) return "invalidCode";
     if (!/^\d{8}$/.test(code) || inviteCodeDigest(salt, code) !== challenge.digest) {
-      await ctx.db.patch("fundInvites", invite._id, { challenge: { ...challenge, attempts: challenge.attempts + 1 } });
+      const attempts = challenge.attempts + 1;
+      if (usesDashboard && dashboardCode) await ctx.db.patch("fundInviteDashboardChallenges", dashboardCode._id, { attempts });
+      else if (emailCode) await ctx.db.patch("fundInvites", invite._id, { challenge: { ...emailCode, attempts } });
       return "invalidCode";
     }
     await ctx.db.patch("fundInvites", invite._id, {
       challenge: undefined, verification: { userId, expiresAt: Math.min(invite.expiresAt, now + verificationLifetime) },
     });
+    if (dashboard) await ctx.db.delete("fundInviteDashboardChallenges", dashboard._id);
     return "verified";
   },
 });

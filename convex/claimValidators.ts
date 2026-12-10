@@ -34,6 +34,7 @@ const claimNextStep = v.union(
     canVote: v.boolean(), reviewRules: v.boolean() }),
   v.object({ kind: v.literal("finishVote") }),
 );
+export const meetingPayoutAction = v.union(v.literal("preparation"), v.literal("approval"), v.literal("transfer"), v.literal("paid"));
 export const claimProgress = v.object({
   submittedAt: v.optional(v.number()), sharedAt: v.optional(v.number()), withdrawnAt: v.optional(v.number()),
   voteOnHold: v.boolean(), votePassed: v.boolean(),
@@ -41,8 +42,8 @@ export const claimProgress = v.object({
   paymentReviewMode: v.optional(payoutReviewMode),
   nextStep: v.optional(claimNextStep),
   meetingActivity: v.optional(v.array(v.object({
-    action: v.union(v.literal("opened"), v.literal("submitted"), v.literal("decision"), v.literal("preparation"), v.literal("approval"), v.literal("transfer"), v.literal("paid")),
-    recorder: v.string(), subject: v.string(),
+    action: v.union(v.literal("opened"), v.literal("submitted"), v.literal("decision"), meetingPayoutAction),
+    recorder: v.string(), subject: v.string(), earlierAttempt: v.optional(v.number()), archivedId: v.optional(v.id("fundPayoutMeetingHistory")),
   }))),
 });
 export const claimEvidenceType = v.union(v.literal("application/pdf"), v.literal("image/jpeg"), v.literal("image/png"));

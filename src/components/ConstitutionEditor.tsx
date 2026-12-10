@@ -5,7 +5,7 @@ import { useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
-import { proposedFundRules } from "../../convex/constitutionRules";
+import { proposedFundRules, unanimousOverrideOptions } from "../../convex/constitutionRules";
 import { useManualFormPending } from "./FloatingSave";
 import { SaveForm } from "./SaveForm";
 import { PageHeader, SectionCard } from "./ui";
@@ -67,6 +67,7 @@ function readDraft(form: HTMLFormElement, tiers: number): Draft["data"] {
       costSharePercent: integer("costSharePercent"), supermajorityPercent: integer("supermajorityPercent"),
       ballotDays: integer("ballotDays"), bankCheckDays: integer("bankCheckDays"),
       allowEarlyException: fields.has("earlyException"), allowLoans: fields.has("allowLoans"),
+      unanimousOverrides: { costShare: fields.has("costShare"), eventCap: fields.has("eventCap"), memberCap: fields.has("memberCap") },
       tiers: Array.from({ length: tiers }, (_, index) => ({
         startsAtPence: pence(`tier-start-${index}`), capPence: pence(`tier-cap-${index}`), reservePence: pence(`tier-reserve-${index}`),
       })),
@@ -123,6 +124,12 @@ function DraftFields({ initial, busy, onSave }: {
           </div>
           <label className="constitution-agreement"><input type="checkbox" name="earlyException" defaultChecked={initial.rules.allowEarlyException} /> Allow unanimous early emergency exceptions</label>
           <label className="constitution-agreement"><input type="checkbox" name="allowLoans" defaultChecked={initial.rules.allowLoans} /> Enable interest-free loans and mixed support</label>
+          <fieldset className="constitution-rule-grid">
+            <legend>Limits the family can waive by unanimous vote</legend>
+            {unanimousOverrideOptions.map(({ key, label }) => <label key={key} className="constitution-agreement">
+              <input type="checkbox" name={key} defaultChecked={initial.rules.unanimousOverrides?.[key]} /> Allow an exception to the {label}
+            </label>)}
+          </fieldset>
           <h3>Reserve tiers</h3>
           {Array.from({ length: tiers }, (_, index) => {
             const tier = initial.rules.tiers[index];

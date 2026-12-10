@@ -148,7 +148,7 @@ export const openOnBehalf = mutation({
 
 async function requireClaimEditor(ctx: QueryCtx, args: { fundId: Id<"funds">; id: Id<"fundClaims"> }) {
   const access = await claimAccess(ctx, args);
-  if (!access || (!access.owner && (!access.canEditOnBehalf || !await getActiveFundMembership(ctx, access.claim.claimantId, args.fundId)))) {
+  if (!access || (!access.owner && !access.canEditOnBehalf)) {
     throw new ConvexError("Claim unavailable.");
   }
   return access;
@@ -272,7 +272,7 @@ async function attachmentScope(ctx: QueryCtx, args: { fundId: Id<"funds">; id: I
   const access = await claimAccess(ctx, args);
   if (!access) return null;
   const { claim, owner, userId, meetingAdmin, canEditOnBehalf } = access;
-  if (!args.purpose) return (owner || (canEditOnBehalf && await getActiveFundMembership(ctx, claim.claimantId, args.fundId))) &&
+  if (!args.purpose) return (owner || canEditOnBehalf) &&
     (claim.status === "draft" || claim.status === "needsInformation") ? {} : null;
   if (owner) return null;
   if (args.purpose === "voter") return claim.status === "submitted" || claim.status === "needsInformation" ? {} : null;

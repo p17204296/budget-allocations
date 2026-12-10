@@ -13,6 +13,7 @@ export const constitutionRules = v.object({
   ballotDays: v.optional(v.number()),
   bankCheckDays: v.optional(v.number()),
   allowEarlyException: v.optional(v.boolean()),
+  unanimousOverrides: v.optional(v.object({ costShare: v.boolean(), eventCap: v.boolean(), memberCap: v.boolean() })),
   allowLoans: v.optional(v.boolean()),
   tiers: v.array(v.object({ startsAtPence: v.number(), capPence: v.number(), reservePence: v.number() })),
 });
@@ -38,7 +39,7 @@ export const proposedFundRules: ConstitutionRules = {
 };
 
 export function validateConstitutionRules(rules: ConstitutionRules) {
-  const { tiers, ballotDays, bankCheckDays, allowEarlyException, allowLoans, ...fixed } = rules;
+  const { tiers, ballotDays, bankCheckDays, allowEarlyException, unanimousOverrides, allowLoans, ...fixed } = rules;
   const nonNegativeInteger = (amount: number) => Number.isSafeInteger(amount) && amount >= 0;
   if (!Object.values(fixed).every(nonNegativeInteger) || rules.savingsGoalPence === 0 || rules.rollingMonths === 0 ||
     rules.costSharePercent > 100 || rules.supermajorityPercent <= 50 || rules.supermajorityPercent > 100 ||
@@ -61,6 +62,7 @@ const pounds = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GB
 export function rulesText(rules: ConstitutionRules) {
   const money = (pence: number) => pounds.formatToParts(Math.floor(pence / 100))
     .map(({ type, value }) => type === "fraction" ? String(pence % 100).padStart(2, "0") : value).join("");
+  const overrides = unanimousOverrideOptions.filter(({ key }) => rules.unanimousOverrides?.[key]).map(({ label }) => label);
   return [
     "Rules used by the app",
     `Monthly contribution: ${money(rules.monthlyContributionPence)}. Savings goal: ${money(rules.savingsGoalPence)}.`,
@@ -69,8 +71,15 @@ export function rulesText(rules: ConstitutionRules) {
     `Voting: Strict majority through ${money(rules.majorityThroughPence)}, at least ${rules.supermajorityPercent}% above that through ${money(rules.supermajorityThroughPence)}, and unanimity for larger amounts or exceptions.`,
     `Voting window: ${rules.ballotDays ?? 7} days. Maximum age of a bank check: ${rules.bankCheckDays ?? 30} London calendar days.`,
     `Before the initial saving period ends: ${rules.allowEarlyException ? "an early emergency requires unanimous approval" : "no payouts"}.`,
+    `Limits the family may waive by unanimous vote: ${overrides.join(", ") || "none"}. The minimum cash reserve still applies.`,
     `Support type: ${rules.allowLoans ? "gifts, interest-free loans or a mix" : "gifts only"}.`,
     ...rules.tiers.map(({ startsAtPence, capPence, reservePence }) =>
       `From ${money(startsAtPence)} available cash: ${money(capPence)} maximum per event and ${money(reservePence)} minimum reserve.`),
   ].join("\n");
 }
+
+export const unanimousOverrideOptions = [
+  { key: "costShare", label: "share of the expense" },
+  { key: "eventCap", label: "limit for a single event" },
+  { key: "memberCap", label: "member’s rolling limit" },
+] as const;

@@ -238,13 +238,14 @@ function ClaimDetail({ fundId, claim, onReviewRules }: { fundId: Id<"funds">; cl
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawError, setWithdrawError] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const editing = (claim.owner || claim.canEditOnBehalf) && (claim.status === "draft" || claim.status === "needsInformation");
   return (
     <>
       {!claim.owner && claim.submittedAt && <TreasurerLimitPreview fundId={fundId} id={claim.id} status={claim.status} />}
-      {editing ? <ClaimDraft claim={claim} fundId={fundId} locked={claim.status === "needsInformation" && sendingMessage} /> : <ClaimSummary details={claim.details} />}
-      <ClaimEvidence claim={claim} fundId={fundId} />
-      {editing && claim.status === "draft" && <SubmitClaim claim={claim} fundId={fundId} onReviewRules={onReviewRules} />}
+      {editing ? <ClaimDraft claim={claim} fundId={fundId} locked={submitting || (claim.status === "needsInformation" && sendingMessage)} /> : <ClaimSummary details={claim.details} />}
+      <div inert={submitting}><ClaimEvidence claim={claim} fundId={fundId} /></div>
+      {editing && claim.status === "draft" && <SubmitClaim claim={claim} fundId={fundId} onReviewRules={onReviewRules} busy={submitting} onBusyChange={setSubmitting} />}
       <ClaimMessages claim={claim} fundId={fundId} busy={sendingMessage} onBusyChange={setSendingMessage} />
       {claim.owner && claim.submittedAt && <details className="fund-inline-guide">
         <summary>Who can see my name?</summary>
@@ -378,12 +379,13 @@ function ClaimSummary({ details }: { details: ClaimDetails }) {
   );
 }
 
-function SubmitClaim({ claim, fundId, onReviewRules }: { claim: Claim; fundId: Id<"funds">; onReviewRules: () => void }) {
+function SubmitClaim({ claim, fundId, onReviewRules, busy, onBusyChange }: {
+  claim: Claim; fundId: Id<"funds">; onReviewRules: () => void; busy: boolean; onBusyChange: (busy: boolean) => void;
+}) {
   const consent = useMemberConstitutionStatus(fundId);
   const dirty = useManualFormPending();
   const submit = useMutation(api.fundClaims.submit);
   const [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { category, expenseDate, description, totalPence, requestedPence } = claim.details;
   const detailsReady = Boolean(category && expenseDate && description && totalPence && requestedPence &&
@@ -406,11 +408,11 @@ function SubmitClaim({ claim, fundId, onReviewRules }: { claim: Claim; fundId: I
         {claim.canEditOnBehalf ? "The member has agreed to these claim details and who can see them." : "I’ve reviewed what I’m sharing and who can see it."}</label>
       <button type="button" className="btn-primary" disabled={(!claim.canEditOnBehalf && (!consent?.activeId || consent.needsAgreement)) || !detailsReady || !evidenceReady || !confirmed || dirty || busy}
         onClick={() => {
-          setBusy(true);
+          onBusyChange(true);
           setError("");
           void submit({ id: claim.id, fundId, revision: claim.revision, confirmedSharing: confirmed, shareRequesterName: claim.owner }).catch((reason: unknown) => {
             setError(errorMessage(reason, "Couldn’t submit your claim. Try again."));
-          }).finally(() => setBusy(false));
+          }).finally(() => onBusyChange(false));
         }}>{busy ? "Submitting…" : claim.canEditOnBehalf ? "Submit on behalf of member" : "Submit claim"}</button>
       {error && <p role="alert">{error}</p>}
     </SectionCard>
