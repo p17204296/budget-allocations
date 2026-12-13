@@ -6,6 +6,7 @@ import { inviteDelivery, inviteLookupValidator, inviteSourceArgs, paginated } fr
 import { getFundAdministrator, getRegularUser, requireFundAdministrator } from "./lib/fundAccess";
 import { checkInviteAccess, inviteAccess, inviteLookup, inviteVerification, isInviteOpen } from "./lib/fundInviteAccess";
 import { inviteCodeDigest, normalizeEmail } from "./lib/fundInviteSecrets";
+import { mailRecipientAllowed } from "./lib/fundMailRouting";
 
 const minute = 60_000;
 const invitationLifetime = 7 * 24 * 60 * minute;
@@ -137,6 +138,7 @@ export const createForDelivery = internalMutation({
     if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new ConvexError("Enter a valid email address.");
     }
+    if (!mailRecipientAllowed(email)) throw new ConvexError("This deployment can only send fund email to approved test addresses.");
     const latest = await ctx.db.query("fundInvites").withIndex("by_fund_and_email", (q) => q.eq("fundId", fundId).eq("email", email))
       .order("desc").first();
     if (latest && isInviteOpen(latest, now) && latest._id !== replaced?._id) {
@@ -197,6 +199,7 @@ export const prepareCode = internalMutation({
     if (access.kind !== "eligible" || (access.invite.verification && access.invite.verification.expiresAt > now)) return "unavailable";
     const { invite, userId } = access;
     // A dashboard email match doesn't prove mailbox ownership. Keep its challenge and quota account-scoped.
+    if (!mailRecipientAllowed(invite.email)) return "unavailable";
     const fromDashboard = "invitationId" in lookup;
     if (!await recordCodeRequest(ctx, invite.email, now, fromDashboard ? userId : undefined)) return "limited";
     const challenge = { userId, digest: codeDigest, salt, expiresAt: Math.min(invite.expiresAt, now + codeLifetime), attempts: 0 };

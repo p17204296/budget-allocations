@@ -68,9 +68,9 @@ The Vite frontend runs alongside `convex dev`, which watches and updates backend
 `.env.example` lists the optional server-side values used by the app:
 
 - `ADMIN_EMAILS` — comma-separated email addresses with access to the admin area.
-- `RESEND_API_KEY` — enables password-reset emails through Resend.
-- `AUTH_EMAIL_FROM` — verified sender address for password-reset emails.
-- `APP_URL` — public app URL used by authentication-related flows.
+- `RESEND_API_KEY` and `AUTH_EMAIL_FROM` configure the shared Resend sender for password resets, fund invitations, and fund verification codes.
+- `APP_URL` sets the app address in password reset and invitation emails. On the live backend, set it to the public app origin.
+- `FUND_EMAIL_TEST_RECIPIENTS` restricts fund email to the listed addresses when set. Keep it configured on development and preview deployments. Leave it unset for unrestricted delivery on the backend that serves the live app.
 
 Convex also needs the deployment variables used by the Vite client, including `VITE_CONVEX_URL` and `CONVEX_DEPLOYMENT`. These are normally supplied by the Convex CLI for the selected development deployment.
 

@@ -228,6 +228,26 @@ describe("fund invitations", () => {
     expect(page[0]).not.toHaveProperty("tokenDigest");
     expect(await invitee.query(api.workspaces.getFundHome, { fundId })).toBeNull();
   });
+
+  it("explains recipient restrictions without creating or replacing an invitation", async () => {
+    const { admin, invitee, fundId, inviteId, send } = await setup();
+    const recipient = { email: "invitee@example.test" };
+    const token = await send(recipient);
+    const id = await inviteId(token);
+    mail.send.mockClear();
+    vi.stubEnv("FUND_EMAIL_TEST_RECIPIENTS", "");
+
+    await expect(admin.action(api.fundInviteEmail.send, { fundId, recipient })).rejects.toThrow(/approved test addresses/);
+    await expect(admin.action(api.fundInviteEmail.send, { fundId, recipient: { replace: id } })).rejects.toThrow(/approved test addresses/);
+    expect(mail.send).not.toHaveBeenCalled();
+    const { page } = await admin.query(api.fundInvitations.list, { fundId, paginationOpts });
+    expect(page).toMatchObject([{ id, delivery: "sent", revoked: false }]);
+    expect(await invitee.query(api.fundInvitations.status, { token })).toMatchObject({ kind: "eligible" });
+
+    vi.stubEnv("FUND_EMAIL_TEST_RECIPIENTS", undefined);
+    await expect(admin.action(api.fundInviteEmail.send, { fundId, recipient: { replace: id } })).resolves.toBeNull();
+    expect(mail.send).toHaveBeenCalledOnce();
+  });
 });
 
 describe("fund membership administration", () => {
