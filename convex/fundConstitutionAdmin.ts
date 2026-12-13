@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { constitutionChangesLimit, constitutionDraftFields, constitutionSummaryLimit, constitutionTextLimit } from "./constitutionValidators";
+import { constitutionDraftFields, MAX_CONSTITUTION_CHANGES, MAX_CONSTITUTION_SUMMARY, MAX_CONSTITUTION_TEXT } from "./constitutionValidators";
 import { constitutionRules, validateConstitutionRules } from "./constitutionRules";
 import { getFundAdministrator, requireFundAdministrator } from "./lib/fundAccess";
 import { londonMidnight } from "./lib/londonCalendar";
@@ -50,7 +50,7 @@ export const save = mutation({
     if (draft?._id !== expected?.id || draft?.revision !== expected?.revision) {
       throw new ConvexError("The saved draft changed. Reopen it before saving again.");
     }
-    if (data.text.length > constitutionTextLimit || data.summary.length > constitutionSummaryLimit || data.changes.length > constitutionChangesLimit) {
+    if (data.text.length > MAX_CONSTITUTION_TEXT || data.summary.length > MAX_CONSTITUTION_SUMMARY || data.changes.length > MAX_CONSTITUTION_CHANGES) {
       throw new ConvexError("Shorten the constitution, summary or change explanation.");
     }
     if (data.effective.kind === "date") londonMidnight(data.effective.day);
