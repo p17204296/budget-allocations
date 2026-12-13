@@ -261,6 +261,7 @@ const applicationTables = {
     fundId: v.id("funds"),
     acceptanceId: v.id("constitutionAcceptances"),
     storageId: v.id("_storage"),
+    renderer: v.optional(v.number()),
   }).index("by_acceptance", ["acceptanceId"]),
   fundAgreementGrants: defineTable({
     acceptanceId: v.id("constitutionAcceptances"),
