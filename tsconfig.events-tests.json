@@ -12,6 +12,7 @@
     "tests/workspaceEntry.test.tsx",
     "tests/fundInvitations.test.ts",
     "tests/fundConstitution.test.ts",
+    "tests/constitutionReading.test.tsx",
     "tests/fundAgreements.test.ts",
     "tests/fundConstitutionAdmin.test.ts",
     "tests/fundClaims.test.ts",

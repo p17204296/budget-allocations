@@ -9,6 +9,7 @@ import { agreementDeliveryAction, agreementDeliveryAddress, latestAgreementEmail
 import { getActiveFundMembership, getRegularUserId } from "./lib/fundAccess";
 import { inviteCodeDigest, normalizeEmail } from "./lib/fundInviteSecrets";
 import { mailRecipientAllowed } from "./lib/fundMailRouting";
+import { constitutionDocumentFrom } from "./lib/publishConstitution";
 import { recordCodeRequest } from "./fundInvitations";
 
 const emptyPage = { page: [], isDone: true, continueCursor: "" };
@@ -159,10 +160,7 @@ export const pdfSource = internalQuery({
     if (file && file.fundId !== acceptance.fundId) return null;
     return {
       storageId: file?.storageId ?? null,
-      document: {
-        id: version._id, version: version.version, fundName: version.fundName, summary: version.summary,
-        text: version.text, effectiveAt: version.effectiveAt,
-      },
+      document: constitutionDocumentFrom(version),
       recipient: { acceptedAt: acceptance.acceptedAt, fullName: acceptance.fullName, verifiedEmail: acceptance.verifiedEmail },
     };
   },

@@ -59,9 +59,12 @@ export function validateConstitutionRules(rules: ConstitutionRules) {
 
 const pounds = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
 
-export function rulesText(rules: ConstitutionRules) {
-  const money = (pence: number) => pounds.formatToParts(Math.floor(pence / 100))
+function money(pence: number) {
+  return pounds.formatToParts(Math.floor(pence / 100))
     .map(({ type, value }) => type === "fraction" ? String(pence % 100).padStart(2, "0") : value).join("");
+}
+
+export function rulesText(rules: ConstitutionRules) {
   const overrides = unanimousOverrideOptions.filter(({ key }) => rules.unanimousOverrides?.[key]).map(({ label }) => label);
   return [
     "Rules used by the app",
@@ -83,3 +86,49 @@ export const unanimousOverrideOptions = [
   { key: "eventCap", label: "limit for a single event" },
   { key: "memberCap", label: "member’s rolling limit" },
 ] as const;
+
+export const spendingTierLabels = {
+  title: "Spending tiers",
+  availableCash: "Available cash from",
+  eventLimit: "Maximum per event",
+  cashToKeep: "Cash to keep",
+  explanation: "The app uses the highest amount in the first column that the fund has available before paying. The cash to keep applies even to one-off exceptions.",
+};
+
+export function constitutionBody(text: string, rules?: ConstitutionRules) {
+  if (!rules) return text;
+  const appendix = `\n\n${rulesText(rules)}`;
+  return text.endsWith(appendix) ? text.slice(0, -appendix.length) : text;
+}
+
+export function constitutionRuleReference(rules: ConstitutionRules) {
+  const overrides = unanimousOverrideOptions.filter(({ key }) => rules.unanimousOverrides?.[key]).map(({ label }) => label);
+  return {
+    savings: [
+      { label: "Monthly contribution", value: money(rules.monthlyContributionPence) },
+      { label: "Savings goal", value: money(rules.savingsGoalPence) },
+      { label: "Months to save before payouts", value: String(rules.waitingMonths) },
+    ],
+    support: [
+      { label: "Most of an expense the fund can cover", value: `${rules.costSharePercent}%` },
+      { label: "Limit per member", value: `${money(rules.rollingCapPence)} in the last ${rules.rollingMonths} months` },
+      { label: "Ways to help", value: rules.allowLoans ? "Gifts, interest-free loans or both" : "Gifts only" },
+    ],
+    voting: [
+      { amount: `Up to ${money(rules.majorityThroughPence)}`, approval: "More than half" },
+      ...(rules.majorityThroughPence < rules.supermajorityThroughPence ? [{
+        amount: `Over ${money(rules.majorityThroughPence)} up to ${money(rules.supermajorityThroughPence)}`,
+        approval: `At least ${rules.supermajorityPercent}%`,
+      }] : []),
+      { amount: `Over ${money(rules.supermajorityThroughPence)}`, approval: "Everyone" },
+    ],
+    votingTime: `Eligible voters have ${rules.ballotDays ?? 7} days to vote. Every eligible voter must agree to a one-off exception.`,
+    safeguards: [
+      { label: "Bank check valid for", value: `${rules.bankCheckDays ?? 30} days (London time)` },
+      { label: "Payouts during the saving period", value: rules.allowEarlyException ? "Emergencies only, if everyone eligible agrees" : "None" },
+      { label: "Limits with one-off exceptions", value: overrides.length ? overrides.join(", ") : "None" },
+    ],
+    tierHeaders: [spendingTierLabels.availableCash, spendingTierLabels.eventLimit, spendingTierLabels.cashToKeep],
+    tiers: rules.tiers.map(({ startsAtPence, capPence, reservePence }) => [money(startsAtPence), money(capPence), money(reservePence)]),
+  };
+}
