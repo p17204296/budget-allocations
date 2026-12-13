@@ -260,7 +260,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .constitution-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
 .constitution-table:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .constitution-table table { width: 100%; text-align: start; border-collapse: collapse; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
-.constitution-table :is(th, td) { padding: 8px clamp(7px, 1.5vw, 14px); border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.constitution-table :is(th, td) { padding: 8px clamp(7px, 1.5vw, 14px); border-bottom: 1px solid var(--line-soft); text-align: start; vertical-align: top; }
 .constitution-table th { font-weight: 700; }
 .constitution-table thead th { background: var(--mint-soft); }
 .constitution-table tbody tr:last-child > * { border-bottom: 0; }
@@ -276,8 +276,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .constitution-reference-group p, .constitution-reference-tiers p { color: var(--ink-soft); font-size: .9rem; line-height: 1.45; }
 .constitution-reference-group p { margin-top: 5px; }
 .constitution-reference-tiers { display: grid; gap: 8px; min-width: 0; }
+.constitution-reference-tiers > :is(p, .constitution-table) { width: min(100%, 44rem); }
+.constitution-reference-tiers :is(th, td) { text-align: end; }
+.constitution-reference-tiers thead th { font-size: .875rem; vertical-align: bottom; }
 .constitution-reference-tiers tbody tr:nth-child(even) { background: #fbf8f1; }
-.constitution-reference-tiers :is(td, th[scope="row"]) { white-space: nowrap; }
+.constitution-reference-tiers tbody :is(th, td) { font-weight: 600; white-space: nowrap; }
 @media (max-width: 400px) {
   .constitution-reference-tiers table { font-size: .875rem; }
   .constitution-reference-tiers :is(th, td) { padding-inline: 6px; }

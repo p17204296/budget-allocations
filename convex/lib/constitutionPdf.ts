@@ -2,10 +2,10 @@
 
 import pdfmake from "pdfmake/build/pdfmake.js";
 import fonts from "pdfmake/build/vfs_fonts.js";
-import type { Content, ContentStack, TDocumentDefinitions } from "pdfmake/interfaces";
+import type { Content, ContentStack, ContentText, TDocumentDefinitions } from "pdfmake/interfaces";
 import type { Infer } from "convex/values";
 import type { agreementRecipient } from "../agreementValidators";
-import { constitutionBody, constitutionRuleReference, type ConstitutionRules } from "../constitutionRules";
+import { constitutionBody, constitutionRuleReference, spendingTierLabels, type ConstitutionRules } from "../constitutionRules";
 import { formatConstitutionDate, type ConstitutionDocument } from "../constitutionValidators";
 import { pdfMarkdown, pdfRulesTable } from "./constitutionMarkdownPdf";
 
@@ -25,6 +25,7 @@ function ruleFacts(title: string, rows: { label: string; value: string }[], note
 
 function pdfRuleReference(rules: ConstitutionRules): Content[] {
   const reference = constitutionRuleReference(rules);
+  const currencyCell = (text: string): ContentText => ({ text, alignment: "right" });
   return [
     { unbreakable: true, stack: [
       { text: "Rules used by the app", fontSize: 16, bold: true, margin: [0, 10, 0, 4] },
@@ -33,9 +34,9 @@ function pdfRuleReference(rules: ConstitutionRules): Content[] {
     ruleFacts("How much the fund can pay", reference.support),
     ruleFacts("How the family votes", reference.voting.map(({ amount, approval }) => ({ label: amount, value: approval })), reference.votingTime),
     ruleFacts("Checks and exceptions", reference.safeguards),
-    { text: "Spending tiers", bold: true, fontSize: 12, margin: [0, 8, 0, 4] },
-    { text: "The cash to keep still applies to one-off exceptions.", margin: [0, 0, 0, 5] },
-    pdfRulesTable(reference.tierHeaders.map((text) => ({ text })), reference.tiers.map((row) => row.map((text) => ({ text })))),
+    { text: spendingTierLabels.title, bold: true, fontSize: 12, margin: [0, 8, 0, 4] },
+    { text: spendingTierLabels.explanation, margin: [0, 0, 0, 5] },
+    pdfRulesTable(reference.tierHeaders.map(currencyCell), reference.tiers.map((row) => row.map(currencyCell))),
   ];
 }
 

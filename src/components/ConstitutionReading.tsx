@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { constitutionRuleReference, type ConstitutionRules } from "../../convex/constitutionRules";
+import { constitutionRuleReference, spendingTierLabels, type ConstitutionRules } from "../../convex/constitutionRules";
 import { Card } from "./ui";
 
 const FundRulesMarkdown = lazy(() => import("./FundRulesMarkdown"));
@@ -37,9 +37,9 @@ export function ConstitutionRuleReference({ rules }: { rules: ConstitutionRules 
         <RuleFacts title="Checks and exceptions" rows={reference.safeguards} />
       </div>
       <section className="constitution-reference-tiers">
-        <h4>Spending tiers</h4>
-        <p>The app uses the highest tier reached by the cash available before a payout. The cash to keep still applies to one-off exceptions.</p>
-        <div className="constitution-table" tabIndex={0} role="region" aria-label="Spending tiers">
+        <h4>{spendingTierLabels.title}</h4>
+        <p>{spendingTierLabels.explanation}</p>
+        <div className="constitution-table" tabIndex={0} role="region" aria-label={spendingTierLabels.title}>
           <table>
             <thead><tr>{reference.tierHeaders.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
             <tbody>{reference.tiers.map(([startsAt, cap, reserve]) => (

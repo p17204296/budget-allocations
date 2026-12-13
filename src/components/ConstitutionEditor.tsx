@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
-import { proposedFundRules, validateConstitutionRules } from "../../convex/constitutionRules";
+import { proposedFundRules, spendingTierLabels, validateConstitutionRules } from "../../convex/constitutionRules";
 import { ConstitutionMarkdown, ConstitutionRuleReference } from "./ConstitutionReading";
 import { useManualFormPending } from "./FloatingSave";
 import { SaveForm } from "./SaveForm";
@@ -178,17 +178,17 @@ function DraftFields({ initial, busy, onSave, onPreview }: {
             <div className="constitution-bank-check">
               <NumberInput name="bankCheckDays" label="Days a bank check stays valid" value={rules.bankCheckDays ?? 30} min={1} max={365} />
             </div>
-            <h4>Spending tiers</h4>
-            <p>Start at £0 and enter tiers in order of increasing cash. The app uses the highest tier reached by the cash available before a payout.</p>
+            <h4>{spendingTierLabels.title}</h4>
+            <p>Start at £0 and enter tiers in order of increasing available cash.</p>
             {Array.from({ length: tiers }, (_, index) => {
               const tier = rules.tiers[index];
               return (
                 <fieldset key={index} className="constitution-tier">
                   <legend>Tier {index + 1}</legend>
                   <div className="constitution-rule-grid">
-                    <MoneyInput name={`tier-start-${index}`} label="Available cash from (£)" pence={tier?.startsAtPence} />
-                    <MoneyInput name={`tier-cap-${index}`} label="Most per event (£)" pence={tier?.capPence} />
-                    <MoneyInput name={`tier-reserve-${index}`} label="Cash to keep in the fund (£)" pence={tier?.reservePence} />
+                    <MoneyInput name={`tier-start-${index}`} label={`${spendingTierLabels.availableCash} (£)`} pence={tier?.startsAtPence} />
+                    <MoneyInput name={`tier-cap-${index}`} label={`${spendingTierLabels.eventLimit} (£)`} pence={tier?.capPence} />
+                    <MoneyInput name={`tier-reserve-${index}`} label={`${spendingTierLabels.cashToKeep} (£)`} pence={tier?.reservePence} />
                   </div>
                 </fieldset>
               );

@@ -87,6 +87,14 @@ export const unanimousOverrideOptions = [
   { key: "memberCap", label: "member’s rolling limit" },
 ] as const;
 
+export const spendingTierLabels = {
+  title: "Spending tiers",
+  availableCash: "Available cash from",
+  eventLimit: "Maximum per event",
+  cashToKeep: "Cash to keep",
+  explanation: "The app uses the highest amount in the first column that the fund has available before paying. The cash to keep applies even to one-off exceptions.",
+};
+
 export function constitutionBody(text: string, rules?: ConstitutionRules) {
   if (!rules) return text;
   const appendix = `\n\n${rulesText(rules)}`;
@@ -120,7 +128,7 @@ export function constitutionRuleReference(rules: ConstitutionRules) {
       { label: "Payouts during the saving period", value: rules.allowEarlyException ? "Emergencies only, if everyone eligible agrees" : "None" },
       { label: "Limits with one-off exceptions", value: overrides.length ? overrides.join(", ") : "None" },
     ],
-    tierHeaders: ["Available cash from", "Maximum per event", "Cash to keep"],
+    tierHeaders: [spendingTierLabels.availableCash, spendingTierLabels.eventLimit, spendingTierLabels.cashToKeep],
     tiers: rules.tiers.map(({ startsAtPence, capPence, reservePence }) => [money(startsAtPence), money(capPence), money(reservePence)]),
   };
 }
