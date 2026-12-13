@@ -50,8 +50,11 @@ function elements(nodes: HtmlNode[]) {
 export function pdfRulesTable(headings: Cell[], rows: Cell[][]): Content {
   if (headings.length > 6) {
     // A printed page has a fixed width. Keep wide tables readable as labelled records.
+    if (rows.length === 0) {
+      return { stack: headings.map((heading) => ({ text: heading.text, bold: true })), margin: [0, 0, 0, 10] };
+    }
     return { stack: rows.map((row) => ({
-      stack: headings.map((heading, i) => ({ text: [{ text: heading.text, bold: true }, "  ", row[i]?.text ?? ""] })),
+      stack: headings.map((heading, i) => ({ text: [{ text: heading.text, bold: true }, "  ", { text: row[i]?.text ?? "" }] })),
       margin: [0, 0, 0, 10],
     })) };
   }

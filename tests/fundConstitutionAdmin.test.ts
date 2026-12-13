@@ -73,6 +73,9 @@ describe("constitution administration", () => {
       "## How family support works",
       "- Save the **receipt**.\n  1. Share the receipt with the treasurer.",
       "| Example expense | Help available |\n| --- | ---: |\n| Heating repair | £125 |",
+      "| Six A | Six B | Six C | Six D | Six E | Six F |\n| --- | --- | --- | --- | --- | --- |",
+      "| Wide A | Wide B | Wide C | Wide D | Wide E | Wide F | Wide G |\n| --- | --- | --- | --- | --- | --- | --- |",
+      "| Item | Support | C | D | E | F | G |\n| --- | --- | --- | --- | --- | --- | --- |\n| Boiler repair | **Urgent** *review* | | | | | |",
     ].join("\n\n");
     const rules = { ...draft.rules, monthlyContributionPence: 4800 };
     const { id } = await publish({ ...draft, summary, text, rules });
@@ -93,6 +96,9 @@ describe("constitution administration", () => {
       expect(rendered).toContain("How family support works");
       expect(rendered).toContain("Share the receipt with the treasurer.");
       expect(rendered).toContain("Example expense Help available Heating repair £125");
+      expect(rendered).toContain("Six A Six B Six C Six D Six E Six F");
+      expect(rendered).toContain("Wide A Wide B Wide C Wide D Wide E Wide F Wide G");
+      expect(rendered).toContain("Item Boiler repair Support Urgent review");
       expect(rendered).toContain("Monthly contribution £48.00");
       expect(rendered).toContain("Available cash from Maximum per event Cash to keep");
       expect(rendered.match(/Rules used by the app/g)).toHaveLength(1);
