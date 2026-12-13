@@ -147,6 +147,7 @@ export const pdfSource = internalQuery({
   args: { acceptanceId: v.id("constitutionAcceptances") },
   returns: v.union(v.null(), v.object({
     storageId: v.union(v.null(), v.id("_storage")),
+    renderer: v.union(v.null(), v.number()),
     document: constitutionDocument,
     recipient: agreementRecipient,
   })),
@@ -160,6 +161,7 @@ export const pdfSource = internalQuery({
     if (file && file.fundId !== acceptance.fundId) return null;
     return {
       storageId: file?.storageId ?? null,
+      renderer: file?.renderer ?? null,
       document: constitutionDocumentFrom(version),
       recipient: { acceptedAt: acceptance.acceptedAt, fullName: acceptance.fullName, verifiedEmail: acceptance.verifiedEmail },
     };
@@ -167,15 +169,20 @@ export const pdfSource = internalQuery({
 });
 
 export const attachPdf = internalMutation({
-  args: { acceptanceId: v.id("constitutionAcceptances"), storageId: v.id("_storage") },
+  args: { acceptanceId: v.id("constitutionAcceptances"), storageId: v.id("_storage"), renderer: v.number() },
   returns: v.id("_storage"),
-  handler: async (ctx, { acceptanceId, storageId }) => {
+  handler: async (ctx, { acceptanceId, storageId, renderer }) => {
     const acceptance = await ctx.db.get("constitutionAcceptances", acceptanceId);
     if (!acceptance) throw new ConvexError("Agreement unavailable.");
     const existing = await ctx.db.query("fundAgreementFiles")
       .withIndex("by_acceptance", (q) => q.eq("acceptanceId", acceptanceId)).unique();
-    if (existing) return existing.storageId;
-    await ctx.db.insert("fundAgreementFiles", { acceptanceId, fundId: acceptance.fundId, storageId });
+    if (existing && (existing.renderer ?? 0) >= renderer) return existing.storageId;
+    if (existing) {
+      await ctx.db.patch("fundAgreementFiles", existing._id, { storageId, renderer });
+      await ctx.storage.delete(existing.storageId);
+      return storageId;
+    }
+    await ctx.db.insert("fundAgreementFiles", { acceptanceId, fundId: acceptance.fundId, storageId, renderer });
     return storageId;
   },
 });

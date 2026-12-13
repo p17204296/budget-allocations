@@ -6,6 +6,8 @@ import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { renderConstitutionPdf } from "./constitutionPdf";
 
+export const agreementPdfRenderer = 1;
+
 export async function storedAgreementPdf(
   ctx: ActionCtx,
   acceptanceId: Id<"constitutionAcceptances">,
@@ -13,10 +15,12 @@ export async function storedAgreementPdf(
   const source = await ctx.runQuery(internal.fundAgreements.pdfSource, { acceptanceId });
   if (!source) throw new ConvexError("Agreement unavailable.");
   let storageId = source.storageId;
-  if (!storageId) {
+  if (!storageId || source.renderer !== agreementPdfRenderer) {
     const bytes = Uint8Array.from(await renderConstitutionPdf(source.document, source.recipient));
     const uploadedId = await ctx.storage.store(new Blob([bytes], { type: "application/pdf" }));
-    storageId = await ctx.runMutation(internal.fundAgreements.attachPdf, { acceptanceId, storageId: uploadedId });
+    storageId = await ctx.runMutation(internal.fundAgreements.attachPdf, {
+      acceptanceId, storageId: uploadedId, renderer: agreementPdfRenderer,
+    });
     if (storageId !== uploadedId) await ctx.storage.delete(uploadedId);
   }
   const file = await ctx.storage.get(storageId);

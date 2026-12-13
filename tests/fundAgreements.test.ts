@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 import { convexTest } from "convex-test";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { CreateEmailOptions, CreateEmailRequestOptions, CreateEmailResponse } from "resend";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
@@ -119,6 +120,33 @@ describe("private agreement PDFs", () => {
     const stored = await t.run((ctx) => ctx.db.query("fundAgreementFiles").withIndex("by_acceptance", (q) => q.eq("acceptanceId", acceptanceId)).take(2));
     expect(stored).toHaveLength(1);
     expect((await t.query(internal.fundAgreements.pdfSource, { acceptanceId }))?.document.text).toMatch(/£40/);
+  });
+
+  it("replaces an agreement PDF saved before Markdown was formatted", async () => {
+    const { t, member, fundId, acceptanceId } = await setup();
+    const staleId = await t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob([new TextEncoder().encode("%PDF-1.4\n## Membership\n")]));
+      await ctx.db.insert("fundAgreementFiles", { fundId, acceptanceId, storageId });
+      return storageId;
+    });
+    const pdf = await member.action(api.fundConstitutionPdf.downloadAgreement, { fundId, acceptanceId });
+    const task = getDocument({ data: Uint8Array.from(Buffer.from(pdf.base64, "base64")) });
+    try {
+      const document = await task.promise;
+      const pages = await Promise.all(Array.from({ length: document.numPages }, async (_, index) => {
+        const page = await document.getPage(index + 1);
+        return (await page.getTextContent()).items.flatMap((item) => "str" in item ? [item.str] : []).join(" ");
+      }));
+      const rendered = pages.join(" ");
+      expect(rendered).toContain("£40");
+      expect(rendered).not.toContain("##");
+    } finally {
+      await task.destroy();
+    }
+    const stored = await t.run((ctx) => ctx.db.query("fundAgreementFiles").withIndex("by_acceptance", (q) => q.eq("acceptanceId", acceptanceId)).unique());
+    expect(stored).toMatchObject({ renderer: 1 });
+    expect(stored?.storageId).not.toBe(staleId);
+    expect(await member.action(api.fundConstitutionPdf.downloadAgreement, { fundId, acceptanceId })).toEqual(pdf);
   });
 });
 
