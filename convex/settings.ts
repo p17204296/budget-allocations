@@ -1,6 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { normalizeDisplayName } from "./lib/displayName";
 import { getRegularUser } from "./lib/fundAccess";
 
 export const getUserSettings = query({
@@ -71,9 +72,8 @@ export const updateName = mutation({
   handler: async (ctx, { name }) => {
     const user = await getRegularUser(ctx);
     if (!user) throw new ConvexError("Sign in to update your display name.");
-    name = name.trim();
-    if (name.length > 80 || /[\u0000-\u001f\u007f]/u.test(name)) throw new ConvexError("Use up to 80 characters on one line.");
-    if ((user.name ?? "") !== name) await ctx.db.patch("users", user._id, { name: name || undefined });
-    return name;
+    const value = normalizeDisplayName(name);
+    if ((user.name ?? "") !== value) await ctx.db.patch("users", user._id, { name: value || undefined });
+    return value;
   },
 });
