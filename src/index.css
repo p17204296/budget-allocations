@@ -241,7 +241,28 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .constitution-document header p { margin-top: 4px; color: var(--ink-soft); overflow-wrap: anywhere; }
 .constitution-section { display: grid; gap: 12px; padding: clamp(15px, 4vw, 24px); }
 .constitution-section h3 { font-size: 23px; }
-.constitution-copy { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.constitution-copy { min-width: 0; overflow-wrap: anywhere; line-height: 1.65; }
+.constitution-copy > * + * { margin-top: .85em; }
+.constitution-copy :is(p, blockquote) { max-width: 75ch; }
+.constitution-copy p { white-space: pre-line; }
+.constitution-copy :is(h4, h5, h6) { font-weight: 700; line-height: 1.3; }
+.constitution-copy h4 { font: 600 1.35rem/1.25 Georgia, "Times New Roman", serif; }
+.constitution-copy h5 { font-size: 1.12rem; }
+.constitution-copy :is(ol, ul) { padding-inline-start: 1.5em; }
+.constitution-copy ol { list-style: decimal; }
+.constitution-copy ul { list-style: disc; }
+.constitution-copy ul.contains-task-list { list-style: none; }
+.constitution-copy li + li { margin-top: .25em; }
+.constitution-copy blockquote { border-inline-start: 3px solid var(--mint); padding-inline-start: .9em; color: var(--ink-soft); }
+.constitution-copy a { text-decoration: underline; text-underline-offset: .15em; }
+.constitution-copy pre { white-space: pre-wrap; padding: .75em; border-radius: 8px; background: var(--paper); }
+.constitution-copy hr { border-color: var(--line); }
+.constitution-markdown-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.constitution-markdown-table:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.constitution-markdown-table table { width: 100%; text-align: start; border-collapse: collapse; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+.constitution-markdown-table :is(th, td) { padding: 8px clamp(7px, 1.5vw, 14px); border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.constitution-markdown-table th { background: var(--mint-soft); font-weight: 700; }
+.constitution-markdown-table tr:last-child td { border-bottom: 0; }
 .constitution-section > .btn-secondary { justify-self: start; min-height: 44px; }
 .fund-document-disclosure > summary { padding-block: 10px; font-weight: 650; cursor: pointer; }
 .fund-document-disclosure > :not(summary) { margin-top: 8px; }
@@ -281,6 +302,22 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .constitution-bank-check { width: min(100%, 22rem); margin-bottom: 4px; }
 .constitution-tier { padding: 8px 12px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .constitution-tier legend { padding-inline: 6px; }
+.constitution-markdown-source { font: 400 .94rem/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.constitution-preview-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.constitution-preview-tools p { color: var(--ink-soft); font-size: .9rem; }
+.constitution-preview-tools button, .constitution-preview-header button { min-height: 44px; }
+.constitution-preview-dialog {
+  inset: 0; margin: auto; width: min(860px, calc(100% - 24px)); max-width: none;
+  max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain; scroll-padding-top: 74px;
+  border: 1px solid var(--line); border-radius: 18px; background: var(--paper); color: var(--ink); box-shadow: var(--shadow);
+}
+.constitution-preview-dialog::backdrop { background: rgba(15, 35, 29, .58); }
+.constitution-preview-header {
+  position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 8px 12px; padding: 12px clamp(10px, 3vw, 22px); border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.constitution-preview-header h2 { font: 600 clamp(20px, 4vw, 27px)/1.15 Georgia, "Times New Roman", serif; }
+.constitution-preview-content { display: grid; gap: 12px; padding: clamp(10px, 3vw, 22px); }
 .constitution-pdf { min-width: 0; }
 .constitution-pdf-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .constitution-pdf-controls .btn-secondary { min-height: 44px; padding-inline: 10px; }

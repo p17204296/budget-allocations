@@ -5,7 +5,7 @@ import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { InviteSource } from "../../convex/lib/fundInviteAccess";
 import { formatConstitutionDate, type ConstitutionDocument, type ConstitutionSource } from "../../convex/constitutionValidators";
-import { pounds } from "./FundForm";
+import { ConstitutionMarkdown, ConstitutionRulesAtAGlance } from "./ConstitutionReading";
 import { PdfPreview } from "./PdfPreview";
 import { Card, PageHeader, SectionCard } from "./ui";
 
@@ -54,21 +54,13 @@ function ConstitutionText({ source, document }: { source: ConstitutionSource; do
       </header>
       <Card className="constitution-section">
         <h3>In brief</h3>
-        <p className="constitution-copy">{document.summary}</p>
+        <ConstitutionMarkdown text={document.summary} />
       </Card>
-      {document.rules && <Card className="constitution-section">
-        <h3>Rules at a glance</h3>
-        <dl className="fund-rule-lines">
-          <div><dt>Monthly contribution</dt><dd>{pounds(document.rules.monthlyContributionPence)}</dd></div>
-          <div><dt>Initial saving period</dt><dd>{document.rules.waitingMonths} months</dd></div>
-          <div><dt>Most the fund can cover of a cost</dt><dd>{document.rules.costSharePercent}%</dd></div>
-        </dl>
-        <p>{document.rules.allowLoans ? "Members can vote to offer a gift, an interest-free loan, or a mix of both." : "Members can vote to offer a gift that the recipient keeps."}</p>
-      </Card>}
+      {document.rules && <ConstitutionRulesAtAGlance rules={document.rules} />}
       <Card className="constitution-section">
         <details className="fund-document-disclosure" open={source.kind !== "member" || undefined}>
           <summary>Read the full rules (constitution)</summary>
-          <p className="constitution-copy">{document.text}</p>
+          <ConstitutionMarkdown text={document.text} />
         </details>
         <button type="button" className="btn-secondary" aria-expanded={previewOpen}
           aria-controls={previewOpen ? "constitution-pdf-preview" : undefined} onClick={() => setPreviewOpen(!previewOpen)}>

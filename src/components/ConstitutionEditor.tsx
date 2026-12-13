@@ -1,29 +1,32 @@
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
-import { proposedFundRules } from "../../convex/constitutionRules";
+import { proposedFundRules, rulesText, validateConstitutionRules } from "../../convex/constitutionRules";
+import { ConstitutionMarkdown, ConstitutionRulesAtAGlance } from "./ConstitutionReading";
 import { useManualFormPending } from "./FloatingSave";
 import { SaveForm } from "./SaveForm";
-import { PageHeader, SectionCard } from "./ui";
+import { Card, PageHeader, SectionCard } from "./ui";
 
 type Editor = NonNullable<FunctionReturnType<typeof api.fundConstitutionAdmin.editor>>;
 type Draft = NonNullable<Editor["draft"]>;
+type DraftPreview = Pick<Draft["data"], "summary" | "text"> & Partial<Pick<Draft["data"], "rules">>;
 
 function message(error: unknown) {
   return error instanceof ConvexError && typeof error.data === "string" ? error.data :
     error instanceof Error ? error.message : "The change couldn’t be completed. Try again.";
 }
 
-function readDraft(form: HTMLFormElement, tiers: number): Draft["data"] {
-  const fields = new FormData(form);
-  const text = (key: string) => {
-    const value = fields.get(key);
-    return typeof value === "string" ? value : "";
-  };
+function readText(fields: FormData, key: string) {
+  const value = fields.get(key);
+  return typeof value === "string" ? value : "";
+}
+
+function readDraft(fields: FormData, tiers: number): Draft["data"] {
+  const text = (key: string) => readText(fields, key);
   const integer = (key: string) => {
     const value = text(key);
     const number = Number(value);
@@ -58,22 +61,33 @@ function readDraft(form: HTMLFormElement, tiers: number): Draft["data"] {
   };
 }
 
-function DraftFields({ initial, busy, onSave }: {
-  initial: Draft["data"]; busy: boolean; onSave: (form: HTMLFormElement, tiers: number) => void;
+function DraftFields({ initial, busy, onSave, onPreview }: {
+  initial: Draft["data"]; busy: boolean;
+  onSave: (form: HTMLFormElement, tiers: number) => void;
+  onPreview: (form: HTMLFormElement, tiers: number) => void;
 }) {
   const [scheduled, setScheduled] = useState(initial.effective.kind === "date");
   const [tiers, setTiers] = useState(initial.rules.tiers.length);
   const { rules } = initial;
+  const markdownHintId = useId();
   return (
     <SectionCard title="Draft version">
       <SaveForm className="fund-form" saveTitle="Draft fund rules" saveLabel="Save draft" saving={busy} inert={busy}
         onSubmit={(event) => { event.preventDefault(); onSave(event.currentTarget, tiers); }}>
         <label>Plain-English summary
-          <textarea className="form-input" name="summary" rows={3} maxLength={4000} defaultValue={initial.summary} />
+          <textarea className="form-input" name="summary" rows={3} maxLength={4000} defaultValue={initial.summary}
+            aria-describedby={markdownHintId} />
         </label>
         <label>Full rules (constitution)
-          <textarea className="form-input" name="constitution" rows={9} maxLength={60_000} defaultValue={initial.text} />
+          <textarea className="form-input constitution-markdown-source" name="constitution" rows={9} maxLength={60_000} defaultValue={initial.text}
+            aria-describedby={markdownHintId} />
         </label>
+        <div className="constitution-preview-tools">
+          <p id={markdownHintId}>The summary and full rules support Markdown headings, lists and tables.</p>
+          <button type="button" className="btn-secondary" onClick={({ currentTarget }) => {
+            if (currentTarget.form) onPreview(currentTarget.form, tiers);
+          }}>Preview draft</button>
+        </div>
         <label>What changed
           <textarea className="form-input" name="changes" rows={2} maxLength={2000} defaultValue={initial.changes} />
         </label>
@@ -230,6 +244,7 @@ function DraftEditor({ fundId, editor }: { fundId: Id<"funds">; editor: Editor }
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [preview, setPreview] = useState<DraftPreview>();
   const hasUnsavedDraft = useManualFormPending();
   const save = useMutation(api.fundConstitutionAdmin.save);
   const publish = useMutation(api.fundConstitutionAdmin.publish);
@@ -242,7 +257,7 @@ function DraftEditor({ fundId, editor }: { fundId: Id<"funds">; editor: Editor }
     setError("");
     setNotice("");
     try {
-      const data = readDraft(form, tiers);
+      const data = readDraft(new FormData(form), tiers);
       setSaving(true);
       const expected = saved ? { id: saved.id, revision: saved.revision } : null;
       const revision = await save({ fundId, expected, data });
@@ -253,6 +268,17 @@ function DraftEditor({ fundId, editor }: { fundId: Id<"funds">; editor: Editor }
       setError(message(err));
     } finally {
       setSaving(false);
+    }
+  }
+
+  function previewDraft(form: HTMLFormElement, tiers: number) {
+    const fields = new FormData(form);
+    try {
+      const draft = readDraft(fields, tiers);
+      validateConstitutionRules(draft.rules);
+      setPreview(draft);
+    } catch {
+      setPreview({ summary: readText(fields, "summary"), text: readText(fields, "constitution") });
     }
   }
 
@@ -286,7 +312,8 @@ function DraftEditor({ fundId, editor }: { fundId: Id<"funds">; editor: Editor }
       )}
       {notice && <p className="constitution-notice" role="status">{notice}</p>}
       {error && <p className="constitution-notice" role="alert">{error}</p>}
-      <DraftFields key={formId} initial={initial} busy={saving || publishing} onSave={(form, tiers) => void saveDraft(form, tiers)} />
+      <DraftFields key={formId} initial={initial} busy={saving || publishing}
+        onSave={(form, tiers) => void saveDraft(form, tiers)} onPreview={previewDraft} />
       {(saved?.id !== editor.draft?.id || saved?.revision !== editor.draft?.revision) && (
         <button type="button" className="btn-secondary" disabled={saving || publishing} onClick={() => {
           setSaved(editor.draft);
@@ -305,12 +332,51 @@ function DraftEditor({ fundId, editor }: { fundId: Id<"funds">; editor: Editor }
               <input className="form-input" name="approval" required minLength={3} maxLength={300} />
             </label>
             {hasUnsavedDraft && <p>Save your changes to publish this draft.</p>}
-            <button type="submit" className="btn-primary" disabled={hasUnsavedDraft || saving || publishing}>
-              {publishing ? "Publishing…" : "Publish fund rules"}
-            </button>
+            <div className="fund-admin-actions">
+              <button type="button" className="btn-secondary" disabled={saving || publishing}
+                onClick={() => setPreview(saved.data)}>Preview saved draft</button>
+              <button type="submit" className="btn-primary" disabled={hasUnsavedDraft || saving || publishing}>
+                {publishing ? "Publishing…" : "Publish fund rules"}
+              </button>
+            </div>
           </form>
         </SectionCard>
       )}
+      {preview && <DraftPreviewDialog draft={preview} onClose={() => setPreview(undefined)} />}
     </div>
+  );
+}
+
+function DraftPreviewDialog({ draft, onClose }: { draft: DraftPreview; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const summary = draft.summary.trim();
+  const text = draft.text.trim();
+  const fullRules = [text, draft.rules && rulesText(draft.rules)].filter(Boolean).join("\n\n");
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+
+  return (
+    <dialog ref={dialog} className="constitution-preview-dialog" aria-labelledby={titleId} onClose={onClose}>
+      <header className="constitution-preview-header">
+        <h2 id={titleId}>Fund rules preview</h2>
+        <button type="button" className="btn-secondary" aria-label="Close preview" onClick={() => dialog.current?.close()}>Close</button>
+      </header>
+      <div className="constitution-preview-content">
+        {!draft.rules && <p className="constitution-notice">Check the rule settings to include them in this preview.</p>}
+        <Card className="constitution-section">
+          <h3>In brief</h3>
+          {summary ? <ConstitutionMarkdown text={summary} /> : <p>Add a summary for members to read here.</p>}
+        </Card>
+        {draft.rules && <ConstitutionRulesAtAGlance rules={draft.rules} />}
+        <Card className="constitution-section">
+          <h3>Full rules (constitution)</h3>
+          {fullRules ? <ConstitutionMarkdown text={fullRules} /> : <p>Add the full rules to see them here.</p>}
+        </Card>
+      </div>
+    </dialog>
   );
 }
