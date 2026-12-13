@@ -4,7 +4,7 @@ import { ConvexError } from "convex/values";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { formatConstitutionDate } from "../../convex/constitutionValidators";
+import { constitutionTextLimit, formatConstitutionDate } from "../../convex/constitutionValidators";
 import { proposedFundRules, spendingTierLabels, validateConstitutionRules } from "../../convex/constitutionRules";
 import { ConstitutionMarkdown, ConstitutionRuleReference } from "./ConstitutionReading";
 import { useManualFormPending } from "./FloatingSave";
@@ -79,7 +79,7 @@ function DraftFields({ initial, busy, onSave, onPreview }: {
             aria-describedby={markdownHintId} />
         </label>
         <label>Full rules (constitution)
-          <textarea className="form-input constitution-markdown-source" name="constitution" rows={9} maxLength={60_000} defaultValue={initial.text}
+          <textarea className="form-input constitution-markdown-source" name="constitution" rows={9} maxLength={constitutionTextLimit} defaultValue={initial.text}
             aria-describedby={markdownHintId} />
         </label>
         <div className="constitution-preview-tools">

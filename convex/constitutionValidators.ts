@@ -26,6 +26,10 @@ export const constitutionEffectiveDate = v.union(
   v.object({ kind: v.literal("date"), day: v.string() }),
 );
 
+export const constitutionSummaryLimit = 4_000;
+export const constitutionTextLimit = 200_000;
+export const constitutionChangesLimit = 2_000;
+
 export const constitutionDraftFields = v.object({
   summary: v.string(), text: v.string(), changes: v.string(),
   effective: constitutionEffectiveDate, rules: constitutionRules, requiresAgreement: v.boolean(),
