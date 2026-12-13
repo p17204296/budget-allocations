@@ -5,30 +5,13 @@ import { useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
-import { proposedFundRules, unanimousOverrideOptions } from "../../convex/constitutionRules";
+import { proposedFundRules } from "../../convex/constitutionRules";
 import { useManualFormPending } from "./FloatingSave";
 import { SaveForm } from "./SaveForm";
 import { PageHeader, SectionCard } from "./ui";
 
 type Editor = NonNullable<FunctionReturnType<typeof api.fundConstitutionAdmin.editor>>;
 type Draft = NonNullable<Editor["draft"]>;
-
-const moneyFields = [
-  { key: "monthlyContributionPence", label: "Monthly contribution (£)" },
-  { key: "savingsGoalPence", label: "Savings goal (£)" },
-  { key: "rollingCapPence", label: "Per-member rolling limit (£)" },
-  { key: "majorityThroughPence", label: "Majority applies up to (£)" },
-  { key: "supermajorityThroughPence", label: "Supermajority applies up to (£)" },
-] as const;
-
-const numberFields = [
-  { key: "waitingMonths", label: "Initial saving period (months)", min: 0, max: undefined },
-  { key: "rollingMonths", label: "Rolling limit period (months)", min: 1, max: undefined },
-  { key: "costSharePercent", label: "Maximum share of cost (%)", min: 0, max: 100 },
-  { key: "supermajorityPercent", label: "Supermajority (%)", min: 51, max: 100 },
-  { key: "ballotDays", label: "Voting window (days)", min: 1, max: 365 },
-  { key: "bankCheckDays", label: "Maximum bank check age (days)", min: 1, max: 365 },
-] as const;
 
 function message(error: unknown) {
   return error instanceof ConvexError && typeof error.data === "string" ? error.data :
@@ -80,6 +63,7 @@ function DraftFields({ initial, busy, onSave }: {
 }) {
   const [scheduled, setScheduled] = useState(initial.effective.kind === "date");
   const [tiers, setTiers] = useState(initial.rules.tiers.length);
+  const { rules } = initial;
   return (
     <SectionCard title="Draft version">
       <SaveForm className="fund-form" saveTitle="Draft fund rules" saveLabel="Save draft" saving={busy} inert={busy}
@@ -112,40 +96,94 @@ function DraftFields({ initial, busy, onSave }: {
         </label>
         <fieldset className="constitution-rule-inputs">
           <legend>Rules used by the app</legend>
-          <p>Review every value. These figures will be included in the published fund rules.</p>
-          <div className="constitution-rule-grid">
-            {moneyFields.map(({ key, label }) => <MoneyInput key={key} name={key} label={label} pence={initial.rules[key]} />)}
-            {numberFields.map(({ key, label, min, max }) => (
-              <label key={key}>{label}
-                <input className="form-input" type="number" name={key} min={min} max={max} step={1} required
-                  defaultValue={initial.rules[key] ?? (key === "ballotDays" ? 7 : 30)} />
-              </label>
-            ))}
-          </div>
-          <label className="constitution-agreement"><input type="checkbox" name="earlyException" defaultChecked={initial.rules.allowEarlyException} /> Allow unanimous early emergency exceptions</label>
-          <label className="constitution-agreement"><input type="checkbox" name="allowLoans" defaultChecked={initial.rules.allowLoans} /> Enable interest-free loans and mixed support</label>
-          <fieldset className="constitution-rule-grid">
-            <legend>Limits the family can waive by unanimous vote</legend>
-            {unanimousOverrideOptions.map(({ key, label }) => <label key={key} className="constitution-agreement">
-              <input type="checkbox" name={key} defaultChecked={initial.rules.unanimousOverrides?.[key]} /> Allow an exception to the {label}
-            </label>)}
-          </fieldset>
-          <h3>Reserve tiers</h3>
-          {Array.from({ length: tiers }, (_, index) => {
-            const tier = initial.rules.tiers[index];
-            return (
-              <fieldset key={index} className="constitution-rule-grid constitution-tier">
-                <legend>Tier {index + 1}</legend>
-                <MoneyInput name={`tier-start-${index}`} label="Cash from (£)" pence={tier?.startsAtPence} />
-                <MoneyInput name={`tier-cap-${index}`} label="Event cap (£)" pence={tier?.capPence} />
-                <MoneyInput name={`tier-reserve-${index}`} label="Minimum reserve (£)" pence={tier?.reservePence} />
-              </fieldset>
-            );
-          })}
-          <div className="fund-admin-actions">
-            <button type="button" className="btn-secondary" disabled={tiers >= 30} onClick={() => setTiers(tiers + 1)}>Add tier</button>
-            <button type="button" className="btn-secondary" disabled={tiers <= 1} onClick={() => setTiers(tiers - 1)}>Remove last tier</button>
-          </div>
+          <p>These settings take effect with the published version of your fund rules.</p>
+
+          <section className="constitution-rule-section">
+            <h3>Contributions and savings</h3>
+            <div className="constitution-rule-grid">
+              <MoneyInput name="monthlyContributionPence" label="Monthly contribution (£)" pence={rules.monthlyContributionPence} />
+              <MoneyInput name="savingsGoalPence" label="Savings goal (£)" pence={rules.savingsGoalPence} />
+              <NumberInput name="waitingMonths" label="Months to save before payouts" value={rules.waitingMonths} min={0} />
+            </div>
+          </section>
+
+          <section className="constitution-rule-section">
+            <h3>How much the fund can pay</h3>
+            <p>The fund can cover a share of each expense. The limit per member counts support over the number of months you set, looking back from today.</p>
+            <div className="constitution-rule-grid">
+              <NumberInput name="costSharePercent" label="Most the fund can cover (%)" value={rules.costSharePercent} min={0} max={100} />
+              <MoneyInput name="rollingCapPence" label="Limit per member (£)" pence={rules.rollingCapPence} />
+              <NumberInput name="rollingMonths" label="Months counted per member" value={rules.rollingMonths} min={1} />
+            </div>
+            <label className="constitution-option">
+              <input type="checkbox" name="allowLoans" defaultChecked={rules.allowLoans} />
+              <span>Allow interest-free loans alongside gifts, including a mix of both</span>
+            </label>
+          </section>
+
+          <section className="constitution-rule-section">
+            <h3>How the family votes</h3>
+            <p>The amount proposed for payment determines how many yes votes are needed. Smaller amounts need more than half of eligible voters. The next range needs a higher share. Above that, everyone eligible must agree.</p>
+            <div className="constitution-rule-grid">
+              <MoneyInput name="majorityThroughPence" label="More than half up to (£)" pence={rules.majorityThroughPence} />
+              <MoneyInput name="supermajorityThroughPence" label="Higher share up to (£)" pence={rules.supermajorityThroughPence} />
+              <NumberInput name="supermajorityPercent" label="Higher share of yes votes (%)" value={rules.supermajorityPercent} min={51} max={100} />
+              <NumberInput name="ballotDays" label="Days to vote" value={rules.ballotDays ?? 7} min={1} max={365} />
+            </div>
+          </section>
+
+          <section className="constitution-rule-section">
+            <h3>One-off exceptions</h3>
+            <p>Every eligible voter must agree to an exception. The fund still has to keep its minimum cash balance.</p>
+            <label className="constitution-option">
+              <input type="checkbox" name="earlyException" defaultChecked={rules.allowEarlyException} />
+              <span>Allow emergency payouts during the initial saving period</span>
+            </label>
+            <fieldset className="constitution-exceptions">
+              <legend>Limits the family can make an exception to</legend>
+              <div className="constitution-rule-grid">
+                <label className="constitution-option">
+                  <input type="checkbox" name="costShare" defaultChecked={rules.unanimousOverrides?.costShare} />
+                  <span>Share of the expense</span>
+                </label>
+                <label className="constitution-option">
+                  <input type="checkbox" name="eventCap" defaultChecked={rules.unanimousOverrides?.eventCap} />
+                  <span>Limit for one event</span>
+                </label>
+                <label className="constitution-option">
+                  <input type="checkbox" name="memberCap" defaultChecked={rules.unanimousOverrides?.memberCap} />
+                  <span>Limit per member</span>
+                </label>
+              </div>
+            </fieldset>
+          </section>
+
+          <section className="constitution-rule-section">
+            <h3>Bank checks and cash to keep</h3>
+            <p>A treasurer checks that the balance in the app matches the bank. Set how long that check can be used for payouts.</p>
+            <div className="constitution-bank-check">
+              <NumberInput name="bankCheckDays" label="Days a bank check stays valid" value={rules.bankCheckDays ?? 30} min={1} max={365} />
+            </div>
+            <h4>Spending tiers</h4>
+            <p>Start at £0 and enter tiers in order of increasing cash. The app uses the highest tier reached by the cash available before a payout.</p>
+            {Array.from({ length: tiers }, (_, index) => {
+              const tier = rules.tiers[index];
+              return (
+                <fieldset key={index} className="constitution-tier">
+                  <legend>Tier {index + 1}</legend>
+                  <div className="constitution-rule-grid">
+                    <MoneyInput name={`tier-start-${index}`} label="Available cash from (£)" pence={tier?.startsAtPence} />
+                    <MoneyInput name={`tier-cap-${index}`} label="Most per event (£)" pence={tier?.capPence} />
+                    <MoneyInput name={`tier-reserve-${index}`} label="Cash to keep in the fund (£)" pence={tier?.reservePence} />
+                  </div>
+                </fieldset>
+              );
+            })}
+            <div className="fund-admin-actions">
+              <button type="button" className="btn-secondary" disabled={tiers >= 30} onClick={() => setTiers(tiers + 1)}>Add tier</button>
+              <button type="button" className="btn-secondary" disabled={tiers <= 1} onClick={() => setTiers(tiers - 1)}>Remove last tier</button>
+            </div>
+          </section>
         </fieldset>
         <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Saving…" : "Save draft"}</button>
       </SaveForm>
@@ -159,6 +197,16 @@ function MoneyInput({ name, label, pence }: { name: string; label: string; pence
     <label>{label}
       <input className="form-input" type="text" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"
         name={name} required defaultValue={amount} />
+    </label>
+  );
+}
+
+function NumberInput({ name, label, value, min, max }: {
+  name: string; label: string; value: number; min: number; max?: number;
+}) {
+  return (
+    <label>{label}
+      <input className="form-input" type="number" name={name} min={min} max={max} step={1} required defaultValue={value} />
     </label>
   );
 }

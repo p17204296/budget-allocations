@@ -255,12 +255,32 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .constitution-reminder p { margin: 0; }
 .constitution-reminder .btn-secondary, .fund-constitution-admin-link { min-height: 44px; }
 .fund-form .constitution-agreement { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.constitution-rule-inputs { display: grid; gap: 12px; min-width: 0; }
-.constitution-rule-inputs legend { font-weight: 700; }
-.constitution-rule-grid { display: grid; gap: 10px; min-width: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); }
-.constitution-rule-grid input, .fund-form input[type="file"] { width: 100%; min-width: 0; }
-.constitution-tier { border-top: 1px solid var(--line); padding-top: 8px; }
-.constitution-tier legend { padding-inline-end: 8px; }
+.constitution-rule-inputs { display: grid; gap: 14px; min-inline-size: 0; margin-block: 8px; }
+.constitution-rule-inputs legend { max-inline-size: 100%; font-weight: 700; }
+.constitution-rule-inputs > legend { margin-bottom: 4px; font-size: 19px; }
+.constitution-rule-inputs p { max-width: 68ch; color: var(--ink-soft); }
+.constitution-rule-section {
+  display: grid; gap: 12px; min-width: 0; padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--line); border-radius: 14px; background: #fbf8f1;
+}
+.constitution-rule-section h3 { font: 600 21px/1.2 Georgia, "Times New Roman", serif; }
+.constitution-rule-section h4 { font-weight: 700; }
+.constitution-rule-section h3 + p, .constitution-rule-section h4 + p { margin-top: -6px; }
+.constitution-rule-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.constitution-rule-grid > label:not(.constitution-option) { min-width: 0; align-content: end; }
+.constitution-rule-section .form-input, .fund-form input[type="file"] { min-width: 0; width: 100%; }
+.fund-form .constitution-option {
+  grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 10px;
+  min-height: 44px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); cursor: pointer;
+}
+.constitution-option input { inline-size: 18px; block-size: 18px; accent-color: var(--ink); }
+.constitution-option:has(input:checked) { border-color: var(--mint); background: var(--mint-soft); }
+.constitution-exceptions, .constitution-tier { min-inline-size: 0; }
+.constitution-exceptions legend { margin-bottom: 8px; }
+.constitution-bank-check { width: min(100%, 22rem); margin-bottom: 4px; }
+.constitution-tier { padding: 8px 12px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.constitution-tier legend { padding-inline: 6px; }
 .constitution-pdf { min-width: 0; }
 .constitution-pdf-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .constitution-pdf-controls .btn-secondary { min-height: 44px; padding-inline: 10px; }
