@@ -4,8 +4,9 @@ import * as React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App";
 
-const { account, recordOpenedWorkspace, saveDraft, sendMessage } = vi.hoisted(() => ({
-  account: { id: "test-member", invitee: false },
+const { account, acceptInvitation, recordOpenedWorkspace, saveDraft, sendMessage } = vi.hoisted(() => ({
+  account: { id: "test-member", invitee: false, name: "", invitation: "eligible" as "eligible" | "verified" },
+  acceptInvitation: vi.fn(),
   recordOpenedWorkspace: vi.fn(),
   saveDraft: vi.fn(),
   sendMessage: vi.fn(),
@@ -25,10 +26,19 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: FunctionReference<"query">, args?: unknown) => {
     if (args === "skip") return undefined;
     switch (getFunctionName(ref)) {
-      case "auth:loggedInUser": return { _id: account.id, isAnonymous: false };
+      case "auth:loggedInUser": return { _id: account.id, isAnonymous: false, name: account.name || undefined };
+      case "fundConstitution:current": return {
+        document: {
+          id: "version-1", version: 1, fundName: "Example Fund", summary: "Shared savings.",
+          text: "Members agree to the rules.", effectiveAt: Date.UTC(2026, 0, 1),
+        },
+        refreshAfterMs: null,
+      };
       case "workspaces:getOpeningSettings": return { openingWorkspace: null, lastWorkspace: null };
       case "workspaces:getFundHome": return fund;
-      case "fundInvitations:status": return { kind: "eligible", hasCode: false };
+      case "fundInvitations:status": return account.invitation === "verified"
+        ? { kind: "verified", fundName: "Example Fund" }
+        : { kind: "eligible", hasCode: false };
       case "fundClaims:read": return {
         id: "test-claim", owner: true, status: "needsInformation", revision: 1, evidence: [],
         details: { category: "repairs", description: "Original expense" }, evidenceMaxMb: 4,
@@ -41,6 +51,7 @@ vi.mock("convex/react", () => ({
   useMutation: (ref: FunctionReference<"mutation">) => {
     switch (getFunctionName(ref)) {
       case "workspaces:recordOpenedWorkspace": return recordOpenedWorkspace;
+      case "fundConstitution:accept": return acceptInvitation;
       case "fundClaims:saveDraft": return saveDraft;
       case "fundClaims:sendMessage": return sendMessage;
       default: return { withOptimisticUpdate: () => vi.fn().mockResolvedValue(null) };
@@ -55,6 +66,9 @@ vi.mock("../src/components/FeedbackDialog", () => ({ FeedbackDialog: () => null 
 beforeEach(() => {
   account.id = "test-member";
   account.invitee = false;
+  account.name = "";
+  account.invitation = "eligible";
+  acceptInvitation.mockReset().mockResolvedValue({ kind: "joined", fundId: "test-fund" });
   recordOpenedWorkspace.mockReset().mockResolvedValue(null);
   saveDraft.mockReset().mockResolvedValue(null);
   sendMessage.mockReset().mockResolvedValue(null);
@@ -84,6 +98,24 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("asks an invitee to enter and save their name before joining", async () => {
+  account.invitation = "verified";
+  account.name = "Ada";
+  window.history.replaceState(null, "", "/fund/invite/pending-invite");
+  render(<App />);
+
+  const name = screen.getByRole<HTMLInputElement>("textbox", { name: "Your name" });
+  expect(name.value).toBe("Ada");
+  expect(name.maxLength).toBe(80);
+  expect(screen.getByText("Saved on your account and shown to members of this fund.")).toBeDefined();
+  fireEvent.change(name, { target: { value: "Ada Invitee" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "I have read the full fund rules and agree to version 1." }));
+  fireEvent.click(screen.getByRole("button", { name: "Agree and join" }));
+  await waitFor(() => expect(acceptInvitation).toHaveBeenCalledExactlyOnceWith({
+    invitationId: "pending-invite", versionId: "version-1", fullName: "Ada Invitee", agreed: true,
+  }));
 });
 
 it("leaves opening history empty while showing the first-visit workspace chooser", () => {

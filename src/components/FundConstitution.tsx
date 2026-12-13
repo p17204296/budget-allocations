@@ -84,7 +84,9 @@ export function ConstitutionReview({ invitationSource, onFund, onVerifyAgain, on
   const source = useMemo(() => ({ kind: "invitation", ...invitationSource } as const), [invitationSource]);
   const { current, refresh } = useCurrentConstitution(source);
   const accept = useMutation(api.fundConstitution.accept);
-  const [name, setName] = useState("");
+  const account = useQuery(api.auth.loggedInUser);
+  const [typedName, setName] = useState<string>();
+  const name = typedName ?? account?.name ?? "";
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -138,13 +140,15 @@ export function ConstitutionReview({ invitationSource, onFund, onVerifyAgain, on
       {notice && <p className="constitution-notice" role="status">{notice}</p>}
       <ConstitutionText key={`document-${document.id}`} source={source} document={document} />
       <AgreementForm key={`agreement-${document.id}`} version={document.version} name={name} setName={setName}
+        nameLabel="Your name" nameNote="Saved on your account and shown to members of this fund." maxLength={80}
         error={error} pending={pending} label="Agree and join" onSubmit={(agreed) => void submit(document.id, agreed)} />
     </>
   );
 }
 
-function AgreementForm({ version, name, setName, error, pending, label, onSubmit }: {
-  version: number; name: string; setName: (name: string) => void; error: string; pending: boolean; label: string; onSubmit: (agreed: boolean) => void;
+function AgreementForm({ version, name, setName, error, pending, label, onSubmit, nameLabel = "Full name", nameNote, maxLength = 160 }: {
+  version: number; name: string; setName: (name: string) => void; error: string; pending: boolean; label: string;
+  onSubmit: (agreed: boolean) => void; nameLabel?: string; nameNote?: string; maxLength?: number;
 }) {
   return (
     <SectionCard title="Accept this version">
@@ -152,10 +156,11 @@ function AgreementForm({ version, name, setName, error, pending, label, onSubmit
         event.preventDefault();
         onSubmit(new FormData(event.currentTarget).get("agreed") === "on");
       }}>
-        <label>Full name
+        <label>{nameLabel}
           <input className="form-input" name="fullName" autoComplete="name" value={name}
-            required maxLength={160} onChange={(event) => setName(event.target.value)} />
+            required maxLength={maxLength} onChange={(event) => setName(event.target.value)} />
         </label>
+        {nameNote && <p>{nameNote}</p>}
         <label className="constitution-agreement">
           <input type="checkbox" name="agreed" required />
           <span>I have read the full fund rules and agree to version {version}.</span>

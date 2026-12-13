@@ -115,6 +115,7 @@ describe("constitution and accession", () => {
       openingWorkspace: { kind: "budget" }, lastWorkspace: { kind: "fund", fundId },
     });
     expect(await recipient.query(api.settings.getUserSettings)).toEqual({ currency: "EUR" });
+    expect(await t.run((ctx) => ctx.db.get("users", recipientId))).toMatchObject({ name: "Test Member" });
     await t.run(async (ctx) => {
       const acceptances = await ctx.db.query("constitutionAcceptances")
         .withIndex("by_invitation", (q) => q.eq("invitationId", inviteId)).take(2);
@@ -134,6 +135,21 @@ describe("constitution and accession", () => {
         .withIndex("by_acceptance", (q) => q.eq("acceptanceId", first.acceptanceId)).take(2);
       expect(jobs).toMatchObject([{ fundId, acceptanceId: first.acceptanceId, status: "pending" }]);
     });
+  });
+
+  it("saves the name entered while accepting an invitation", async () => {
+    const { t, recipient, recipientId, fundId, publish, verify } = await setup();
+    const versionId = await publish();
+    await verify();
+    await t.run((ctx) => ctx.db.patch("users", recipientId, { name: "Old name" }));
+    const request = { token, versionId, agreed: true };
+    await expect(recipient.mutation(api.fundConstitution.accept, { ...request, fullName: "A".repeat(81) })).rejects.toThrow(/80 characters/);
+    expect(await recipient.query(api.workspaces.getFundHome, { fundId })).toBeNull();
+    expect(await t.run((ctx) => ctx.db.get("users", recipientId))).toMatchObject({ name: "Old name" });
+    await recipient.mutation(api.fundConstitution.accept, { ...request, fullName: "  Ada Invitee  " });
+    expect(await t.run((ctx) => ctx.db.get("users", recipientId))).toMatchObject({ name: "Ada Invitee" });
+    await recipient.mutation(api.fundConstitution.accept, { ...request, fullName: "Changed after joining" });
+    expect(await t.run((ctx) => ctx.db.get("users", recipientId))).toMatchObject({ name: "Ada Invitee" });
   });
 
   it("cannot accept after verification expires, an invitation is revoked, or membership is inactive", async () => {

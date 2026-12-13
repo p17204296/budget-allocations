@@ -5,6 +5,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import { constitutionDocument, constitutionSource, type ConstitutionSource } from "./constitutionValidators";
 import { inviteSourceArgs, paginated } from "./fundValidators";
 import { getActiveFundMembership, getFundMembership, getRegularUser } from "./lib/fundAccess";
+import { normalizeDisplayName } from "./lib/displayName";
 import { checkInviteAccess, findInvite, inviteLookup, inviteVerification } from "./lib/fundInviteAccess";
 import { normalizeEmail } from "./lib/fundInviteSecrets";
 import { constitutionDocumentFrom, currentConstitution, nextConstitution, publishConstitution } from "./lib/publishConstitution";
@@ -255,7 +256,8 @@ export const accept = mutation({
     const { fundId } = access.invite;
     const version = await currentConstitution(ctx, fundId, now);
     if (!version || version._id !== versionId) return { kind: "reviewCurrent" } as const;
-    const name = validatedAgreementName(fullName, agreed);
+    const name = normalizeDisplayName(validatedAgreementName(fullName, agreed));
+    if ((user.name ?? "") !== name) await ctx.db.patch("users", user._id, { name });
     const after = { status: "active" as const, roles: [] };
     const membershipId = await ctx.db.insert("fundMemberships", { ...after, fundId, userId: user._id, changedAt: now });
     const acceptanceId = await recordAcceptance(ctx, version, membershipId, user._id, name, access.invite.email, now, access.invite._id);
