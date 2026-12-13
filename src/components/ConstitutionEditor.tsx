@@ -5,8 +5,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatConstitutionDate } from "../../convex/constitutionValidators";
-import { proposedFundRules, rulesText, validateConstitutionRules } from "../../convex/constitutionRules";
-import { ConstitutionMarkdown, ConstitutionRulesAtAGlance } from "./ConstitutionReading";
+import { proposedFundRules, validateConstitutionRules } from "../../convex/constitutionRules";
+import { ConstitutionMarkdown, ConstitutionRuleReference } from "./ConstitutionReading";
 import { useManualFormPending } from "./FloatingSave";
 import { SaveForm } from "./SaveForm";
 import { Card, PageHeader, SectionCard } from "./ui";
@@ -352,7 +352,6 @@ function DraftPreviewDialog({ draft, onClose }: { draft: DraftPreview; onClose: 
   const titleId = useId();
   const summary = draft.summary.trim();
   const text = draft.text.trim();
-  const fullRules = [text, draft.rules && rulesText(draft.rules)].filter(Boolean).join("\n\n");
 
   useEffect(() => {
     const element = dialog.current;
@@ -371,11 +370,11 @@ function DraftPreviewDialog({ draft, onClose }: { draft: DraftPreview; onClose: 
           <h3>In brief</h3>
           {summary ? <ConstitutionMarkdown text={summary} /> : <p>Add a summary for members to read here.</p>}
         </Card>
-        {draft.rules && <ConstitutionRulesAtAGlance rules={draft.rules} />}
         <Card className="constitution-section">
           <h3>Full rules (constitution)</h3>
-          {fullRules ? <ConstitutionMarkdown text={fullRules} /> : <p>Add the full rules to see them here.</p>}
+          {text ? <ConstitutionMarkdown text={text} /> : <p>Add the full rules to see them here.</p>}
         </Card>
+        {draft.rules && <ConstitutionRuleReference rules={draft.rules} />}
       </div>
     </dialog>
   );

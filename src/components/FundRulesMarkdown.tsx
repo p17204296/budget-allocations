@@ -10,7 +10,7 @@ const markdownComponents = {
     : <span>{children}</span>,
   img: ({ alt }) => <span>{alt}</span>,
   table: ({ children }) => (
-    <div className="constitution-markdown-table" tabIndex={0} role="region" aria-label="Rules table">
+    <div className="constitution-table" tabIndex={0} role="region" aria-label="Rules table">
       <table>{children}</table>
     </div>
   ),

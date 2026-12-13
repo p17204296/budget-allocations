@@ -52,6 +52,7 @@ import type * as lib_agreementDelivery from "../lib/agreementDelivery.js";
 import type * as lib_claimAccess from "../lib/claimAccess.js";
 import type * as lib_claimEvidenceLimit from "../lib/claimEvidenceLimit.js";
 import type * as lib_constitutionConsent from "../lib/constitutionConsent.js";
+import type * as lib_constitutionMarkdownPdf from "../lib/constitutionMarkdownPdf.js";
 import type * as lib_constitutionPdf from "../lib/constitutionPdf.js";
 import type * as lib_contributionSchedule from "../lib/contributionSchedule.js";
 import type * as lib_fundAccess from "../lib/fundAccess.js";
@@ -123,6 +124,7 @@ declare const fullApi: ApiFromModules<{
   "lib/claimAccess": typeof lib_claimAccess;
   "lib/claimEvidenceLimit": typeof lib_claimEvidenceLimit;
   "lib/constitutionConsent": typeof lib_constitutionConsent;
+  "lib/constitutionMarkdownPdf": typeof lib_constitutionMarkdownPdf;
   "lib/constitutionPdf": typeof lib_constitutionPdf;
   "lib/contributionSchedule": typeof lib_contributionSchedule;
   "lib/fundAccess": typeof lib_fundAccess;

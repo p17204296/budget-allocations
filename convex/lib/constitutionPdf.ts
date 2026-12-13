@@ -2,13 +2,42 @@
 
 import pdfmake from "pdfmake/build/pdfmake.js";
 import fonts from "pdfmake/build/vfs_fonts.js";
-import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
+import type { Content, ContentStack, TDocumentDefinitions } from "pdfmake/interfaces";
 import type { Infer } from "convex/values";
 import type { agreementRecipient } from "../agreementValidators";
+import { constitutionBody, constitutionRuleReference, type ConstitutionRules } from "../constitutionRules";
 import { formatConstitutionDate, type ConstitutionDocument } from "../constitutionValidators";
+import { pdfMarkdown, pdfRulesTable } from "./constitutionMarkdownPdf";
 
 pdfmake.addVirtualFileSystem(fonts);
 pdfmake.setUrlAccessPolicy(() => false);
+
+function ruleFacts(title: string, rows: { label: string; value: string }[], note?: string): ContentStack {
+  return {
+    unbreakable: true,
+    stack: [
+      { text: title, bold: true, fontSize: 12, margin: [0, 8, 0, 4] },
+      ...rows.map(({ label, value }): Content => ({ text: [{ text: `${label}  `, bold: true }, value], margin: [0, 0, 0, 3] })),
+      ...(note ? [{ text: note }] : []),
+    ],
+  };
+}
+
+function pdfRuleReference(rules: ConstitutionRules): Content[] {
+  const reference = constitutionRuleReference(rules);
+  return [
+    { unbreakable: true, stack: [
+      { text: "Rules used by the app", fontSize: 16, bold: true, margin: [0, 10, 0, 4] },
+      ...ruleFacts("Contributions and savings", reference.savings).stack,
+    ] },
+    ruleFacts("How much the fund can pay", reference.support),
+    ruleFacts("How the family votes", reference.voting.map(({ amount, approval }) => ({ label: amount, value: approval })), reference.votingTime),
+    ruleFacts("Checks and exceptions", reference.safeguards),
+    { text: "Spending tiers", bold: true, fontSize: 12, margin: [0, 8, 0, 4] },
+    { text: "The cash to keep still applies to one-off exceptions.", margin: [0, 0, 0, 5] },
+    pdfRulesTable(reference.tierHeaders.map((text) => ({ text })), reference.tiers.map((row) => row.map((text) => ({ text })))),
+  ];
+}
 
 export function renderConstitutionPdf(document: ConstitutionDocument, recipient?: Infer<typeof agreementRecipient>) {
   const version = `Version ${document.version} · Effective ${formatConstitutionDate(document.effectiveAt)}`;
@@ -26,9 +55,10 @@ export function renderConstitutionPdf(document: ConstitutionDocument, recipient?
     { text: document.fundName, fontSize: 15, margin: [0, 4, 0, 8] },
     { text: version, margin: [0, 0, 0, 20] },
     { text: "In plain English", bold: true, fontSize: 14, margin: [0, 0, 0, 6] },
-    { text: document.summary, margin: [0, 0, 0, 16] },
-    { text: "Full constitution", bold: true, fontSize: 14, margin: [0, 0, 0, 6] },
-    { text: document.text },
+    ...pdfMarkdown(document.summary),
+    { text: "Full constitution", bold: true, fontSize: 14, margin: [0, 8, 0, 6] },
+    ...pdfMarkdown(constitutionBody(document.text, document.rules)),
+    ...(document.rules ? pdfRuleReference(document.rules) : []),
   );
   const definition: TDocumentDefinitions = {
     pageSize: "A4",

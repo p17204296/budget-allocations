@@ -8,9 +8,7 @@ export const constitutionDocument = v.object({
   summary: v.string(),
   text: v.string(),
   effectiveAt: v.number(),
-  rules: v.optional(v.object({
-    monthlyContributionPence: v.number(), waitingMonths: v.number(), costSharePercent: v.number(), allowLoans: v.boolean(),
-  })),
+  rules: v.optional(constitutionRules),
 });
 
 export const constitutionSource = v.union(

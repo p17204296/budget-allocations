@@ -257,12 +257,31 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .constitution-copy a { text-decoration: underline; text-underline-offset: .15em; }
 .constitution-copy pre { white-space: pre-wrap; padding: .75em; border-radius: 8px; background: var(--paper); }
 .constitution-copy hr { border-color: var(--line); }
-.constitution-markdown-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
-.constitution-markdown-table:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.constitution-markdown-table table { width: 100%; text-align: start; border-collapse: collapse; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
-.constitution-markdown-table :is(th, td) { padding: 8px clamp(7px, 1.5vw, 14px); border-bottom: 1px solid var(--line-soft); vertical-align: top; }
-.constitution-markdown-table th { background: var(--mint-soft); font-weight: 700; }
-.constitution-markdown-table tr:last-child td { border-bottom: 0; }
+.constitution-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.constitution-table:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.constitution-table table { width: 100%; text-align: start; border-collapse: collapse; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+.constitution-table :is(th, td) { padding: 8px clamp(7px, 1.5vw, 14px); border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.constitution-table th { font-weight: 700; }
+.constitution-table thead th { background: var(--mint-soft); }
+.constitution-table tbody tr:last-child > * { border-bottom: 0; }
+.constitution-reference { gap: 16px; }
+.constitution-reference-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+.constitution-reference-group {
+  min-width: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: #fbf8f1;
+}
+.constitution-reference h4 { font-size: 1rem; font-weight: 700; }
+.constitution-reference dl { margin-top: 8px; }
+.constitution-reference dl div { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 8px; padding-block: 7px; border-top: 1px solid var(--line-soft); }
+.constitution-reference dd { font-weight: 650; overflow-wrap: anywhere; }
+.constitution-reference-group p, .constitution-reference-tiers p { color: var(--ink-soft); font-size: .9rem; line-height: 1.45; }
+.constitution-reference-group p { margin-top: 5px; }
+.constitution-reference-tiers { display: grid; gap: 8px; min-width: 0; }
+.constitution-reference-tiers tbody tr:nth-child(even) { background: #fbf8f1; }
+.constitution-reference-tiers :is(td, th[scope="row"]) { white-space: nowrap; }
+@media (max-width: 400px) {
+  .constitution-reference-tiers table { font-size: .875rem; }
+  .constitution-reference-tiers :is(th, td) { padding-inline: 6px; }
+}
 .constitution-section > .btn-secondary { justify-self: start; min-height: 44px; }
 .fund-document-disclosure > summary { padding-block: 10px; font-weight: 650; cursor: pointer; }
 .fund-document-disclosure > :not(summary) { margin-top: 8px; }

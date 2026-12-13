@@ -1,10 +1,11 @@
 import { Buffer } from "node:buffer";
 import { convexTest } from "convex-test";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FunctionArgs } from "convex/server";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import { proposedFundRules } from "../convex/constitutionRules";
+import { constitutionBody, proposedFundRules, rulesText } from "../convex/constitutionRules";
 import { digestSecret, inviteCodeDigest } from "../convex/lib/fundInviteSecrets";
 import schema from "../convex/schema";
 
@@ -65,6 +66,42 @@ async function setup() {
 }
 
 describe("constitution administration", () => {
+  it("preserves the published source and renders Markdown and the saved rule tiers in its PDF", async () => {
+    const { member, fundId, publish } = await setup();
+    const summary = "The fund helps with **urgent bills**.";
+    const text = [
+      "## How family support works",
+      "- Save the **receipt**.\n  1. Share the receipt with the treasurer.",
+      "| Example expense | Help available |\n| --- | ---: |\n| Heating repair | £125 |",
+    ].join("\n\n");
+    const rules = { ...draft.rules, monthlyContributionPence: 4800 };
+    const { id } = await publish({ ...draft, summary, text, rules });
+    const document = await member.query(api.fundConstitution.readVersion, { fundId, versionId: id });
+    expect(document?.rules).toEqual({ ...rules, allowLoans: false });
+    expect(document?.text).toBe(`${text}\n\n${rulesText(rules)}`);
+    expect(constitutionBody(document?.text ?? "", document?.rules)).toBe(text);
+
+    const pdf = await member.action(api.fundConstitutionPdf.download, { source: { kind: "member", fundId }, versionId: id });
+    const task = getDocument({ data: Uint8Array.from(Buffer.from(pdf.base64, "base64")) });
+    try {
+      const document = await task.promise;
+      const pages = await Promise.all(Array.from({ length: document.numPages }, async (_, i) => {
+        const page = await document.getPage(i + 1);
+        return (await page.getTextContent()).items.flatMap((item) => "str" in item ? [item.str] : []).join(" ");
+      }));
+      const rendered = pages.join(" ").replace(/\s+/g, " ");
+      expect(rendered).toContain("How family support works");
+      expect(rendered).toContain("Share the receipt with the treasurer.");
+      expect(rendered).toContain("Example expense Help available Heating repair £125");
+      expect(rendered).toContain("Monthly contribution £48.00");
+      expect(rendered).toContain("Available cash from Maximum per event Cash to keep");
+      expect(rendered.match(/Rules used by the app/g)).toHaveLength(1);
+      expect(rendered).not.toMatch(/##|\*\*|\| ---/);
+    } finally {
+      await task.destroy();
+    }
+  });
+
   it("limits draft access to scoped administrators and atomically publishes only the reviewed revision", async () => {
     const { t, admin, member, other, fundId, initialVersion, accounts } = await setup();
     const original = await admin.mutation(api.fundConstitutionAdmin.save, { fundId, expected: null, data: draft });
