@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { rulesText, validateConstitutionRules, type ConstitutionRules } from "../constitutionRules";
+import { MAX_CONSTITUTION_CHANGES, MAX_CONSTITUTION_SUMMARY, MAX_CONSTITUTION_TEXT } from "../constitutionValidators";
 import { getActiveFundMembership } from "./fundAccess";
 import { digestSecret } from "./fundInviteSecrets";
 import { audit } from "./fundLedger";
@@ -54,8 +55,8 @@ export async function publishConstitution(ctx: MutationCtx, args: {
   }
   const latest = await latestPublication(ctx, fund._id);
   if (latest && args.effectiveAt <= latest.effectiveAt) throw new ConvexError("Choose an effective date after the latest published version.");
-  const summary = publishedText(args.summary, 4000);
-  let text = publishedText(args.text, 60_000);
+  const summary = publishedText(args.summary, MAX_CONSTITUTION_SUMMARY);
+  let text = publishedText(args.text, MAX_CONSTITUTION_TEXT);
   if (args.rules) {
     validateConstitutionRules(args.rules);
     text += `\n\n${rulesText(args.rules)}`;
@@ -71,7 +72,7 @@ export async function publishConstitution(ctx: MutationCtx, args: {
     publishedBy: args.publishedBy,
     publishedAt: Date.now(),
     approvalReference,
-    changes: args.changes === undefined ? undefined : publishedText(args.changes, 2000),
+    changes: args.changes === undefined ? undefined : publishedText(args.changes, MAX_CONSTITUTION_CHANGES),
     rules: args.rules,
     requiresAgreement: args.requiresAgreement,
   });
