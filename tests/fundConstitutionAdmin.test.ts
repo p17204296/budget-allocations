@@ -23,6 +23,20 @@ const draft: Draft = {
 };
 const token = "0b".repeat(32);
 
+async function pdfText(base64: string) {
+  const task = getDocument({ data: Uint8Array.from(Buffer.from(base64, "base64")) });
+  try {
+    const document = await task.promise;
+    const pages = await Promise.all(Array.from({ length: document.numPages }, async (_, index) => {
+      const page = await document.getPage(index + 1);
+      return (await page.getTextContent()).items.flatMap((item) => "str" in item ? [item.str] : []).join(" ");
+    }));
+    return pages.join(" ").replace(/\s+/g, " ");
+  } finally {
+    await task.destroy();
+  }
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
@@ -84,15 +98,14 @@ describe("constitution administration", () => {
     expect(document?.text).toBe(`${text}\n\n${rulesText(rules)}`);
     expect(constitutionBody(document?.text ?? "", document?.rules)).toBe(text);
 
-    const pdf = await member.action(api.fundConstitutionPdf.download, { source: { kind: "member", fundId }, versionId: id });
-    const task = getDocument({ data: Uint8Array.from(Buffer.from(pdf.base64, "base64")) });
-    try {
-      const document = await task.promise;
-      const pages = await Promise.all(Array.from({ length: document.numPages }, async (_, i) => {
-        const page = await document.getPage(i + 1);
-        return (await page.getTextContent()).items.flatMap((item) => "str" in item ? [item.str] : []).join(" ");
-      }));
-      const rendered = pages.join(" ").replace(/\s+/g, " ");
+    const accepted = await member.mutation(api.fundConstitution.acceptVersion, {
+      fundId, versionId: id, fullName: "Fixture Member", agreed: true,
+    });
+    if (accepted.kind !== "accepted") throw new Error("Expected the member to accept this version");
+    const agreement = await member.action(api.fundConstitutionPdf.downloadAgreement, { fundId, acceptanceId: accepted.acceptanceId });
+    const constitution = await member.action(api.fundConstitutionPdf.download, { source: { kind: "member", fundId }, versionId: id });
+    for (const pdf of [constitution, agreement]) {
+      const rendered = await pdfText(pdf.base64);
       expect(rendered).toContain("How family support works");
       expect(rendered).toContain("Share the receipt with the treasurer.");
       expect(rendered).toContain("Example expense Help available Heating repair £125");
@@ -103,8 +116,6 @@ describe("constitution administration", () => {
       expect(rendered).toContain("Available cash from Maximum per event Cash to keep");
       expect(rendered.match(/Rules used by the app/g)).toHaveLength(1);
       expect(rendered).not.toMatch(/##|\*\*|\| ---/);
-    } finally {
-      await task.destroy();
     }
   });
 
